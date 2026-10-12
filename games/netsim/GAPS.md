@@ -186,7 +186,7 @@ missing. What's left:
   client ⇄ `channel:…` ⇄ referee where today draws one link. observability's ArchitectureStore now draws a medium only
   two contexts use as one edge between them, marked with it (`medium`; `store.media()`), counted from the senders' side
   so a message both ends saw counts once; with one context on it, or three, it stays a node. The editor's architecture
-  view draws it so, and judges it by the medium's declaration (`declaredOn`); debug-mcp's `get_architecture` reports it.
+  view draws it so, and judges it by the medium's declaration (`declaredOn`); debug-mcp's `architecture_state` reports it.
 
 - **The zero-knowledge diagram couldn't name anything.** Every probed message was `message` / `object`, and a window was
   its URL, query and all (`window:/games/netsim/instance.html?id=client-0&match=1600cfd7&bots=1` — new every match).

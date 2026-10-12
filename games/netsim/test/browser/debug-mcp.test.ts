@@ -39,9 +39,9 @@ async function call<T = unknown>(name: string, args: Record<string, unknown> = {
 async function diagnose(): Promise<string> {
 	const safely = async (what: () => Promise<unknown>): Promise<unknown> => what().catch((error: unknown) => String(error));
 	const seen = {
-		"tabs": await safely(async () => call("list_tabs")),
+		"tabs": await safely(async () => call("tabs_list")),
 		"logSources": await safely(async () => {
-			const records = await call<{ "source"?: string }[]>("query_logs", { "limit": 1000 });
+			const records = await call<{ "source"?: string }[]>("logs_query", { "limit": 1000 });
 
 			return Object.fromEntries([...new Set(records.map((record) => record.source))].map((source) => [source, records.filter((record) => record.source === source).length]));
 		}),
@@ -121,14 +121,14 @@ test("an agent pauses the match, checks every view against authority, and plays 
 });
 
 test("debug-mcp's own tools see the match: its tab, every context's logs, the hub tree", async () => {
-	const tabs = await call<{ "tab": string; "url": string }[]>("list_tabs");
+	const tabs = await call<{ "tab": string; "url": string }[]>("tabs_list");
 
 	assert.equal(tabs.length, 1);
 	assert.match(tabs[0].url, /\/games\/netsim\//u);
 
 	for (const source of ["page", "referee", "client-0", "client-1"]) {
 		const records = await waitFor(`logs from ${source}`, async () => {
-			const found = await call<unknown[]>("query_logs", { "source": source });
+			const found = await call<unknown[]>("logs_query", { "source": source });
 
 			return Array.isArray(found) && found.length > 0 ? found : undefined;
 		});
@@ -137,7 +137,7 @@ test("debug-mcp's own tools see the match: its tab, every context's logs, the hu
 	}
 
 	const architecture = await waitFor("the hub tree", async () => {
-		const snapshot = await call<{ "nodes": { "id": string }[]; "channels": { "a": string; "b": string }[] }>("get_architecture");
+		const snapshot = await call<{ "nodes": { "id": string }[]; "channels": { "a": string; "b": string }[] }>("architecture_state");
 
 		return ["page", "referee", "client-0", "client-1"].every((id) => snapshot.nodes.some((node) => node.id === id)) ? snapshot : undefined;
 	});
@@ -148,7 +148,7 @@ test("debug-mcp's own tools see the match: its tab, every context's logs, the hu
 test("what the page logged before its debug-mcp link was up reaches debug-mcp too — once", async () => {
 	// "match starting" is logged ~50ms before the socket opens: it arrives in the page's backlog.
 	const records = await waitFor("the startup record", async () => {
-		const found = await call<unknown[]>("query_logs", { "source": "page", "textIncludes": "match starting" });
+		const found = await call<unknown[]>("logs_query", { "source": "page", "textIncludes": "match starting" });
 
 		return found.length > 0 ? found : undefined;
 	});
@@ -161,12 +161,12 @@ test("two matches in two tabs, one debug-mcp: each tab's logs, architecture and 
 	const tabOf = async (which: Page): Promise<string> => which.evaluate(() => (globalThis as unknown as { "__netsim": { "tab": string } }).__netsim.tab);
 	const [first, other] = [await tabOf(page), await tabOf(second)];
 
-	await waitFor("both tabs connected", async () => ((await call<unknown[]>("list_tabs")).length === 2 ? true : undefined));
+	await waitFor("both tabs connected", async () => ((await call<unknown[]>("tabs_list")).length === 2 ? true : undefined));
 
 	// Both tabs have a `referee`: each tab's records are its own, and say so.
 	for (const tab of [first, other]) {
 		const records = await waitFor(`${tab}'s referee logs`, async () => {
-			const found = await call<{ "tab"?: string }[]>("query_logs", { "source": "referee", "tab": tab });
+			const found = await call<{ "tab"?: string }[]>("logs_query", { "source": "referee", "from": tab });
 
 			return found.length > 0 ? found : undefined;
 		});
@@ -175,11 +175,11 @@ test("two matches in two tabs, one debug-mcp: each tab's logs, architecture and 
 	}
 
 	// The architecture isn't merged: without a tab it asks which; with one, that tab's hub tree.
-	await assert.rejects(call("get_architecture"), /several editor tabs/u);
+	await assert.rejects(call("architecture_state"), /several editor tabs/u);
 
 	for (const tab of [first, other]) {
 		const snapshot = await waitFor(`${tab}'s architecture`, async () => {
-			const found = await call<{ "nodes": { "id": string }[] }>("get_architecture", { "tab": tab }).catch(() => undefined);
+			const found = await call<{ "nodes": { "id": string }[] }>("architecture_state", { "tab": tab }).catch(() => undefined);
 
 			return found?.nodes.some((node) => node.id === "referee") === true ? found : undefined;
 		});
@@ -196,7 +196,7 @@ test("two matches in two tabs, one debug-mcp: each tab's logs, architecture and 
 
 	// One tab going leaves the tools (the other still serves them).
 	await second.close();
-	await waitFor("one tab left", async () => ((await call<unknown[]>("list_tabs")).length === 1 ? true : undefined));
+	await waitFor("one tab left", async () => ((await call<unknown[]>("tabs_list")).length === 1 ? true : undefined));
 	assert.ok((await mcp.client.listTools()).tools.some((tool) => tool.name === "netsim_status"));
 });
 
