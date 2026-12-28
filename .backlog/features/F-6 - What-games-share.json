@@ -1,0 +1,12 @@
+{
+  "title": "What games share",
+  "why": "This is a repository of many games, so what more than one would use is in util/, imported by a relative path (`../../util/phaser/scene`), as the author had it in their iCloud monorepo. util/phaser/ is a game's scene from a module of functions (`createScene`), and a level's Tilemap, Tiled's format written in code, with `load`, which spawns its objects as bitecs entities. util/vite/build.ts builds a game to docs/<name>/, under /games/<name>/. The root's package.json names the games as `workspaces`, for two reasons: Vite's dev server serves only what's under the root it finds by that, and one install has one copy of Phaser and bitecs, where a game with its own would run two. The editor's dev server serves the rest of the workspace under /@fs/ (its F-54). util's isEntry reads Node's path, url and process, so a build gives it lib's (`polyfillNode`), whose Buffer is npm's buffer.",
+  "owns": [
+    "npm:bitecs",
+    "npm:buffer",
+    "npm:phaser",
+    "npm:vite",
+    "util/"
+  ],
+  "untested": "It needs a page: Phaser doesn't load in Node. A game that draws nothing, or whose level is wrong, is what fails."
+}

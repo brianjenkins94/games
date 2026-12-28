@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dozer",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd games/dozer && exec npm run dev -- --port 5180"
+      ],
+      "port": 5180
+    }
+  ]
+}

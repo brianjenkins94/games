@@ -1,7 +1,8 @@
 {
   "title": "Repository",
-  "why": "What every game here shares: what the repository is for (README.md), how it's installed, linted and run in CI, what git ignores, how VS Code saves its files (.vscode/), and how its author likes to work (CLAUDE.md, lib's copy).",
+  "why": "What every game here shares: what the repository is for (README.md), how it's installed, linted and run in CI, what git ignores, how VS Code saves its files (.vscode/), where an agent session previews a game (.claude/), and how its author likes to work (CLAUDE.md, lib's copy).",
   "owns": [
+    ".claude/",
     ".github/",
     ".gitignore",
     ".vscode/",

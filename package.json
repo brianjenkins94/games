@@ -3,6 +3,9 @@
   "author": "Brian Jenkins",
   "license": "MIT",
   "type": "module",
+  "workspaces": [
+    "games/*"
+  ],
   "scripts": {
     "build": "util-build",
     "lint": "util-lint",
@@ -15,6 +18,9 @@
     "@brianjenkins94/util": "https://brianjenkins94.github.io/lib/util@latest.tgz",
     "@tsconfig/node-lts": "latest",
     "@types/node": "latest",
+    "bitecs": "latest",
+    "buffer": "latest",
+    "phaser": "latest",
     "tsx": "latest",
     "typescript": "^6"
   },

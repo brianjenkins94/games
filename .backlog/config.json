@@ -2,5 +2,8 @@
   "prefixes": {
     "decision": "D",
     "feature": "F"
-  }
+  },
+  "api": [
+    "games/dozer/game.ts"
+  ]
 }

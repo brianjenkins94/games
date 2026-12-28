@@ -1,6 +1,14 @@
 {
   "title": "Dozer",
-  "why": "A push-the-rocks puzzle: drive a bulldozer around a walled grid and push every rock onto a target, never pulling. It's the first game back, as the smallest that needs a canvas, a keyboard and a dev server, so it finds what the editor still lacks for making a game. Its code is bitecs components and systems drawn by Phaser, about 20 files that were never in this repository: they're in the author's iCloud monorepo, Code/games/games/dozer, with the Phaser helpers in util/phaser it imports. The code comes over; the title, art and levels are made new, as its bulldozer sprite is close to one from an old Windows game.",
+  "why": "A push-the-rocks puzzle: drive a bulldozer around a walled grid and push every boulder onto a target, never pulling, and never two at once. It's the first game back, as the smallest that needs a canvas, a keyboard and a dev server, so it finds what the editor still lacks for making a game: its util-dev didn't serve a folder's own page (the editor's F-54). It's the author's own code from their iCloud monorepo (Code/games/games/dozer), and its shape is the one they like for a game: `game.ts` is a module of Phaser's lifecycle functions, which `createScene` makes a scene of, its state is bitecs components in `schemas/`, and each frame runs a list of systems over the world (input, movement, render, win), so what a game does is what's in its list. A level is a Tilemap, Tiled's format written in code, whose floor is where its layers paint and whose objects spawn as entities. Only the art and the level are new, as its bulldozer sprite was close to one from an old Windows game. What it shares with other games it imports from beside it, by a relative path (F-6).",
+  "owns": [
+    "games/dozer/",
+    "npm:@brianjenkins94/silo",
+    "npm:cmd-ts"
+  ],
+  "needs": [
+    "F-6"
+  ],
   "questions": [
     {
       "id": "title",

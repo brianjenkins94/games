@@ -1,0 +1,8 @@
+{"program":"games/dozer/rules.ts","runs":4,"clean":4,"mean":175,"median":151,"sd":32.2}
+{"program":"games/dozer/rules.ts","test":"games/dozer/rules.ts#","runs":4,"mean":175,"median":151,"sd":32}
+{"program":"games/dozer/systems/movement.ts","runs":5,"clean":4,"mean":177,"median":198,"sd":29}
+{"program":"games/dozer/systems/movement.ts","file":"games/dozer/systems/movement.ts","function":"(module)","runs":3,"mean":1.85,"median":1.65,"sd":0.882}
+{"program":"games/dozer/systems/movement.ts","test":"games/dozer/systems/movement.ts#","runs":4,"mean":170,"median":161,"sd":30.7}
+{"program":"games/dozer/systems/movement.ts","file":"games/dozer/systems/movement.ts","function":"driven","runs":3,"mean":0.913,"median":1.18,"sd":0.666}
+{"program":"games/dozer/systems/win.ts","runs":5,"clean":5,"mean":171,"median":195,"sd":41.8}
+{"program":"games/dozer/systems/win.ts","test":"games/dozer/systems/win.ts#","runs":5,"mean":171,"median":195,"sd":41.7}
