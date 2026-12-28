@@ -1,0 +1,7 @@
+{
+  "title": "Players on one simulation",
+  "why": "Players on different machines share one match: a referee holds the only true world, and each client is sent what its team can see and predicts its own moves. At pre-cut it was games/netsim. What it proved: a world's state all on one object, so a referee and its clients run in one process; integers only, so a replay gives the same world; one list of fields for snapshot, restore and hash, so none is left out of one; commands checked as untrusted; and a delta applied only on the update it was made against. It stood on hub's WebRTC transports and simulated network, which hub no longer has (the editor's F-7).",
+  "needs": [
+    "F-1"
+  ]
+}

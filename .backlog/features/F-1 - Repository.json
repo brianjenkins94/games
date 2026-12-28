@@ -1,0 +1,22 @@
+{
+  "title": "Repository",
+  "why": "What every game here shares: what the repository is for (README.md), how it's installed, linted and run in CI, what git ignores, how VS Code saves its files (.vscode/), and how its author likes to work (CLAUDE.md, lib's copy).",
+  "owns": [
+    ".github/",
+    ".gitignore",
+    ".vscode/",
+    "CLAUDE.md",
+    "LICENSE",
+    "README.md",
+    "eslint.config.js",
+    "npm:@brianjenkins94/backlog",
+    "npm:@brianjenkins94/util",
+    "npm:@tsconfig/node-lts",
+    "npm:@types/node",
+    "npm:tsx",
+    "npm:typescript",
+    "package.json",
+    "tsconfig.json"
+  ],
+  "untested": "It's configuration. CI fails when the repository stops installing, linting or building under it."
+}

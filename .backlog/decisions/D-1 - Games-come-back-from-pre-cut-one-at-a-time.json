@@ -1,0 +1,10 @@
+{
+  "title": "Games come back from pre-cut one at a time",
+  "features": [
+    "F-1"
+  ],
+  "context": "netsim and war2 stopped passing CI when hub dropped what they imported, war2 is to be rewritten, and neither followed CLAUDE.md. The editor was cut the same way (its D-47).",
+  "decision": "main was cut to its shared files. The tag pre-cut (c3d5388) holds what was there, checked out beside this repository as ../games-reference. A game comes back when it's asked for: its record first, then its code, only what it needs, in CLAUDE.md's conventions. Games are developed in the editor, and what the editor lacks for one is fixed there.",
+  "consequences": "Nothing is deployed until a game is back, so there's no cd workflow; the pages last deployed stay up until then. A page's address may change when its game returns.",
+  "alternatives": "Converting netsim and war2 where they stood: most of that work would be on code war2's rewrite replaces."
+}

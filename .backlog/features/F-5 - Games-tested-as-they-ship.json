@@ -1,0 +1,4 @@
+{
+  "title": "Games tested as they ship",
+  "why": "A game's test builds it, serves it and plays it in a real browser, so what's tested is what's deployed. At pre-cut it was packages/game-test, which also checked that the editor could draw a game's architecture without the game's help."
+}

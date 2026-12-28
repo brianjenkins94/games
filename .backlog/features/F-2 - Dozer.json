@@ -1,0 +1,10 @@
+{
+  "title": "Dozer",
+  "why": "A push-the-rocks puzzle: drive a bulldozer around a walled grid and push every rock onto a target, never pulling. It's the first game back, as the smallest that needs a canvas, a keyboard and a dev server, so it finds what the editor still lacks for making a game. Its code is bitecs components and systems drawn by Phaser, about 20 files that were never in this repository: they're in the author's iCloud monorepo, Code/games/games/dozer, with the Phaser helpers in util/phaser it imports. The code comes over; the title, art and levels are made new, as its bulldozer sprite is close to one from an old Windows game.",
+  "questions": [
+    {
+      "id": "title",
+      "text": "What is the game called? Dozer is its working name, and the old Windows game its bulldozer sprite resembles is called Bulldozer. The name goes on its page and in its address."
+    }
+  ]
+}
