@@ -1,4 +1,3 @@
-import { addComponent, addEntity } from "bitecs";
 import Phaser from "phaser";
 
 function eachCell(source: (number | undefined)[][], callback: (gid: number, column: number, row: number) => void) {
@@ -92,7 +91,8 @@ class ObjectLayer {
 			"visible": true,
 			"width": this.#tilemap.tilewidth,
 			"x": x * this.#tilemap.tilewidth,
-			"y": y * this.#tilemap.tileheight
+			// (Tiled places a tile's object by its bottom left)
+			"y": (y + 1) * this.#tilemap.tileheight
 		});
 	}
 
@@ -163,18 +163,15 @@ export class Tilemap {
 	}
 }
 
-// What an object layer's names spawn, and what sets each one's data as it does.
-export type EntityConfig = Record<string, {
-	"components"?: any[];
-	"depth"?: number;
-	"onSpawn"?: (eid: number, tx: number, ty: number) => void;
-}>;
+// What's particular to the things an object layer names.
+export type ThingConfig = Record<string, { "depth"?: number }>;
 
+// Each tile layer is a thing by its own name, and so is each object, with a body for physics to ask about.
 export function load(
 	scene: Phaser.Scene,
 	levelName: string,
 	tilemapData: Tilemap,
-	entityConfig: EntityConfig
+	thingConfig: ThingConfig = {}
 ) {
 	scene.cache.tilemap.add(levelName, {
 		"format": Phaser.Tilemaps.Formats.TILED_JSON,
@@ -186,95 +183,24 @@ export function load(
 	}
 
 	scene.load.once("complete", function() {
-		const { world } = scene;
-
 		const map = scene.make.tilemap({ "key": levelName });
 
-		for (const { name, tilewidth, tileheight, margin, spacing } of tilemapData.tilesets) {
-			map.addTilesetImage(
-				name,
-				name,
-				tilewidth,
-				tileheight,
-				margin,
-				spacing
-			);
+		for (const { name } of tilemapData.tilesets) {
+			map.addTilesetImage(name, name);
 		}
 
-		for (const layerData of tilemapData.layers) {
-			if (layerData.type !== "tilelayer") {
+		for (const layer of tilemapData.layers) {
+			if (layer.type === "tilelayer") {
+				map.createLayer(layer.name, map.tilesets).setName(layer.name);
+
 				continue;
 			}
 
-			map.createLayer(layerData.name, map.tilesets);
-		}
-
-		world.sprites = new Map<number, Phaser.GameObjects.Sprite>();
-		world.tileConfig = {
-			"tileWidth": tilemapData.tilewidth,
-			"tileHeight": tilemapData.tileheight,
-			"mapWidth": tilemapData.width * tilemapData.tilewidth,
-			"mapHeight": tilemapData.height * tilemapData.tileheight
-		};
-
-		// Every layer but the background paints floor, and where there's none is a wall.
-		const floor = new Set<string>();
-
-		for (const layerData of tilemapData.layers) {
-			if (layerData.type !== "tilelayer" || layerData.name === "background") {
-				continue;
-			}
-
-			for (let i = 0; i < layerData.data.length; i++) {
-				if (layerData.data[i] !== 0) {
-					floor.add(`${i % layerData.width},${Math.floor(i / layerData.width)}`);
+			for (const name of new Set<string>(layer.objects.map((object) => object.name))) {
+				for (const thing of map.createFromObjects(layer.name, { "name": name, "key": name }) as any[]) {
+					thing.setDepth(thingConfig[name]?.depth ?? 0);
+					scene.physics.add.existing(thing);
 				}
-			}
-		}
-
-		world.walls = new Set<string>();
-		for (let ty = 0; ty < tilemapData.height; ty++) {
-			for (let tx = 0; tx < tilemapData.width; tx++) {
-				if (!floor.has(`${tx},${ty}`)) {
-					world.walls.add(`${tx},${ty}`);
-				}
-			}
-		}
-
-		for (const layerData of tilemapData.layers) {
-			if (layerData.type !== "objectgroup") {
-				continue;
-			}
-
-			for (const obj of layerData.objects as any[]) {
-				const config = entityConfig[obj.name];
-
-				if (config === undefined) {
-					continue;
-				}
-
-				const tx = Math.round(obj.x / tilemapData.tilewidth);
-				const ty = Math.round(obj.y / tilemapData.tileheight);
-
-				const eid = addEntity(world);
-
-				const sprite = scene.add.sprite(
-					tx * tilemapData.tilewidth + tilemapData.tilewidth / 2,
-					ty * tilemapData.tileheight + tilemapData.tileheight / 2,
-					obj.name
-				);
-
-				if (config.depth !== undefined) {
-					sprite.setDepth(config.depth);
-				}
-
-				world.sprites.set(eid, sprite);
-
-				for (const component of config.components ?? []) {
-					addComponent(world, eid, component);
-				}
-
-				config.onSpawn?.(eid, tx, ty);
 			}
 		}
 	});

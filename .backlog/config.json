@@ -4,6 +4,7 @@
     "feature": "F"
   },
   "api": [
-    "games/dozer/game.ts"
+    "games/dozer/game.ts",
+    "packages/cards/extension.ts"
   ]
 }

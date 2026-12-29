@@ -6,6 +6,7 @@ import * as game from "./game";
 new Phaser.Game({
 	"type": Phaser.AUTO,
 	"parent": "game-container",
+	"physics": { "default": "arcade" },
 	"scale": {
 		"mode": Phaser.Scale.FIT,
 		"autoCenter": Phaser.Scale.CENTER_BOTH

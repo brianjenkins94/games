@@ -1,10 +1,9 @@
 import Phaser from "phaser";
+import { thingsNamed } from "./things";
 
 declare module "phaser" {
 	interface Scene {
-		"components": Record<string, unknown>;
-		"systems": ((world: any) => void)[];
-		"world": any;
+		"query": (name: string) => any[];
 	}
 }
 
@@ -22,10 +21,8 @@ export function createScene(game: GameModule): () => Phaser.Scene {
 	return function() {
 		const scene = new Phaser.Scene(game.name);
 
-		scene.components = {};
-		scene.systems = [];
-
 		return Object.assign(scene, {
+			"query": (name: string) => thingsNamed(scene, name),
 			"init": function(...args: any[]) {
 				game.init?.(scene, ...args);
 			},

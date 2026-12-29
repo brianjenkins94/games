@@ -13,7 +13,7 @@ level1.addTileset("player", new URL("../assets/sprites/player.svg", import.meta.
 level1.addLayer("background")
 	.fill(1);
 
-level1.addLayer("layer1")
+level1.addLayer("floor")
 	.bitblt(3, 2, [
 		[3, 3, _, 3, 3, 3, 3],
 		[3, 3, 3, _, 3, 3, _],
