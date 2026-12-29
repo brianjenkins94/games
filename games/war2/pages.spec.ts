@@ -1,0 +1,136 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+
+// How far a unit goes in a second, in the game's pixels (rules.ts), and how long a page may take to play.
+const SPEED = 120;
+const SOON = { "timeout": 60_000 };
+
+const says = (page: Page) => page.locator("#status");
+const speedOf = (page: Page) => page.locator("#speed");
+
+// Where the blue units are on average, in the game's pixels, by their colour. (read in the frame that draws them, as what's
+// drawn is gone after it)
+async function blues(page: Page): Promise<[number, number]> {
+	return page.evaluate(function() {
+		return new Promise(function look(resolve) {
+			requestAnimationFrame(function() {
+				const canvas = document.querySelector("canvas");
+				const copy = new OffscreenCanvas(canvas.width, canvas.height).getContext("2d");
+				let [across, down, count] = [0, 0, 0];
+
+				copy.drawImage(canvas, 0, 0);
+
+				const { data } = copy.getImageData(0, 0, canvas.width, canvas.height);
+
+				for (let at = 0; at < data.length; at += 4) {
+					if (Math.abs(data[at] - 0x2F) + Math.abs(data[at + 1] - 0x62) + Math.abs(data[at + 2] - 0xAD) < 12) {
+						across += at / 4 % canvas.width;
+						down += Math.floor(at / 4 / canvas.width);
+						count += 1;
+					}
+				}
+
+				if (count === 0) {
+					look(resolve);
+				} else {
+					resolve([across / count, down / count]);
+				}
+			});
+		});
+	});
+}
+
+async function drag(page: Page, from: number[], to = from) {
+	const box = await page.locator("canvas").boundingBox();
+	const at = ([x, y]: number[]): [number, number] => [box.x + x * box.width / 1280, box.y + y * box.height / 704];
+
+	await page.mouse.move(...at(from));
+	await page.waitForTimeout(60);
+	await page.mouse.down();
+	await page.mouse.move(...at(to), { "steps": 4 });
+	await page.waitForTimeout(60);
+	await page.mouse.up();
+	await page.waitForTimeout(100);
+}
+
+test("two pages play one match, at the speed its host sets", async ({ page, context }) => {
+	const room = `./?room=${crypto.randomUUID()}`;
+	const [blue, red] = [page, await context.newPage()];
+
+	await blue.goto(room);
+	await expect(says(blue)).toContainText("You're blue", SOON);
+	await red.goto(room);
+	await expect(says(red)).toHaveText("You're red", SOON);
+	await expect(says(blue)).toHaveText("You're blue", SOON);
+
+	// the host's speed is everyone's, and only the host sets it
+	await expect(speedOf(red)).toBeDisabled();
+	await speedOf(blue).selectOption("0.25");
+	await expect(speedOf(red)).toHaveValue("0.25");
+
+	// a player's drag and tap send units, which go a quarter as fast, and then eight times
+	const start = await blues(blue);
+	const to = [start[0] + 480, start[1]];
+
+	await drag(blue, [30, 30], [1240, 670]);
+	await drag(blue, to);
+
+	let began = performance.now();
+	const [from] = await blues(blue);
+
+	await blue.waitForTimeout(1000);
+
+	const slowly = ((await blues(blue))[0] - from) / (performance.now() - began) * 1000;
+
+	expect(slowly).toBeGreaterThan(SPEED / 8);
+	expect(slowly).toBeLessThan(SPEED / 2);
+
+	began = performance.now();
+	await speedOf(blue).selectOption("8");
+	await expect.poll(async () => Math.abs((await blues(blue))[0] - to[0]), SOON).toBeLessThan(30);
+	// (half the time a quarter would take: a page in the editor is busy, and game.ts holds the speed itself)
+	expect(performance.now() - began).toBeLessThan(1000 * 440 / (SPEED / 4) / 2);
+
+	// paused, they move by the step
+	await blue.locator("#pause").click();
+	await expect(red.locator("#pause")).toHaveText("Go on");
+	await drag(blue, start);
+
+	const paused = await blues(blue);
+
+	await blue.waitForTimeout(300);
+	expect(await blues(blue)).toEqual(paused);
+
+	for (let step = 0; step < 10; step += 1) {
+		await blue.locator("#step").click();
+	}
+
+	await blue.waitForTimeout(300);
+
+	const stepped = paused[0] - (await blues(blue))[0];
+
+	expect(stepped).toBeGreaterThan(40);
+	expect(stepped).toBeLessThan(62);
+
+	// a reload comes back to its seat, and to the match as it was
+	await blue.reload();
+	await expect(says(blue)).toHaveText("You're blue", SOON);
+	await expect(speedOf(red)).toHaveValue("8");
+	await expect(red.locator("#pause")).toHaveText("Go on");
+
+	// one goes, and the other goes on with the match
+	const [host, guest] = await speedOf(blue).isDisabled()
+		? [red, blue]
+		: [blue, red];
+
+	await host.close();
+	await expect(speedOf(guest)).toBeEnabled(SOON);
+	await guest.locator("#pause").click();
+	await expect(guest.locator("#pause")).toHaveText("Pause");
+	await expect(speedOf(guest)).toHaveValue("8");
+});
+
+test("a scene of 600 ticks, which take 30 seconds, plays in 4", async ({ page }) => {
+	await page.goto("scenes.html?scene=a+gap+of+one+tile&speed=8");
+	await expect(says(page)).toHaveText("Tick 600 of 600", SOON);
+});

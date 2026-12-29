@@ -4,6 +4,8 @@ import { isEntry } from "@brianjenkins94/util/env";
 // check them. Places are in thousandths of a pixel.
 export const FP = 1000;
 export const TICK = 50;
+// How many times as fast as it's made to go a match can be played.
+export const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 export interface Place { "x": number; "y": number }
 

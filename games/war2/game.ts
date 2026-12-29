@@ -71,22 +71,22 @@ if (isEntry(import.meta)) {
 	const { play } = await import("../../util/phaser/headless");
 	const { moveTo } = await import("../../util/phaser/things");
 
-	const FASTER = 10;
+	const FASTER = 8;
 	const pages = new Map<string, string>();
 	const crossed: string[] = [];
 
 	// an instance of the game, whose links to the others are WebRTC's in a browser
 	async function opened(player: string) {
 		const { scene } = await play({ "name": name, "preload": preload, "create": create });
+		const hub = createHub({ "id": player });
 		const match = new Match(scene, {
-			"hub": createHub({ "id": player }),
+			"hub": hub,
 			"keep": {
 				"read": () => pages.get(player) ?? null,
 				"write": (text) => { pages.set(player, text); }
 			},
 			"limits": limits,
 			"name": name,
-			"now": () => Date.now() * FASTER,
 			"player": player,
 			"teams": teams
 		});
@@ -94,6 +94,7 @@ if (isEntry(import.meta)) {
 		const beats = setInterval(() => { match.beat(); }, 5);
 
 		return {
+			"hub": hub,
 			"match": match,
 			"scene": scene,
 			"linkTo": function(host) {
@@ -143,16 +144,35 @@ if (isEntry(import.meta)) {
 
 	first.match.takeTurn();
 	await until("the first to have a team", () => first.match.team === "blue");
+	first.match.setSpeed(FASTER);
 
 	const second = await opened("second");
 
 	second.linkTo(first);
 	await until("the second to have the other", () => second.match.team === "red");
+	assert.equal(second.match.speed, FASTER);
+	assert.throws(() => { second.match.setSpeed(1); });
+
+	// a third is turned away, and sees nothing
+	const third = await opened("third");
+
+	third.linkTo(first);
+	await until("the third to be told", () => third.match.full);
+	assert.equal(third.match.team, undefined);
+	assert.deepEqual(teams.map((team) => places(third, team)), [[], []]);
+	third.close();
+
+	// what makes no sense is let by
+	for (const message of [undefined, null, 42, "x", {}, { "from": "second", "to": "first" }, { "from": "second", "to": "first", "message": { "seals": 1 } }, { "from": "second", "to": "first", "message": { "look": "x" } }]) {
+		for (const topic of ["here", "look", "sealed", "seats", "seen", "shown"]) {
+			second.hub.publish(`app.${name}.${topic}`, message);
+		}
+	}
 
 	const [scout] = places(first, "blue");
 	const [post] = places(second, "red");
-	const aside = [scout[0] + 7, scout[1] - 53];
-	const near = [post[0] - 150, post[1] + 11];
+	const aside = [scout[0] + 16, scout[1] - 48];
+	const near = [post[0] - 144, post[1] + 16];
 	const behind = [scout[0] - 64, scout[1] + 17 * 64];
 
 	// a unit goes somewhere out of sight: no rule of the other's finds it, and nothing that crosses says where it is
@@ -174,13 +194,49 @@ if (isEntry(import.meta)) {
 	tap(first, behind);
 	await there(first, "blue", behind);
 
-	// it comes near the other's: both see it, where it is, and what it did before is told with it
+	// it comes near the other's: both see it, where it is, and what it did before is told with it. At the host's speed
+	const began = performance.now();
+
 	tap(first, near);
 	await there(first, "blue", near);
 	await there(second, "blue", near);
+	assert.ok(performance.now() - began < 1000 * Math.hypot(near[0] - behind[0], near[1] - behind[1]) / SPEED / 2);
 	assert.equal(places(second, "blue").length, 1);
 	await until("the first to see the other's", () => places(first, "red").some((place) => place[0] === post[0] && place[1] === post[1]));
 	assert.equal(told(aside), true);
+
+	// sent to where the other's stands, it stands beside it
+	const beside = [post[0], post[1] - 64];
+
+	tap(first, post);
+	await there(first, "blue", beside);
+	await there(second, "blue", beside);
+	tap(first, near);
+	await there(second, "blue", near);
+
+	// paused, nothing moves but by the step, on both pages alike
+	const halfway = [near[0] - 480, near[1]];
+
+	first.match.pause();
+	await until("the second to pause", () => second.match.paused);
+	tap(first, halfway);
+	await setTimeout(200);
+	assert.equal(places(first, "blue").some(([x, y]) => x === near[0] && y === near[1]), true);
+	first.match.step(10);
+	await setTimeout(200);
+
+	// (6 pixels a tick, and drawn as much as a tick behind)
+	const stepped = near[0] - Math.min(...places(first, "blue").map(([x]) => Math.abs(x - near[0]) < 64
+		? x
+		: Infinity));
+
+	assert.ok(stepped >= 54 && stepped <= 60, String(stepped));
+	// (and a page is told of the other's once a check, which is 5 ticks)
+	assert.ok(places(second, "blue").some(([x]) => x >= near[0] - 60 && x <= near[0] - 30), String(places(second, "blue")));
+	first.match.pause(false);
+	await there(first, "blue", halfway);
+	tap(first, near);
+	await there(second, "blue", near);
 
 	// nobody orders the other's
 	moveTo(second.scene.query("blue")[0], post[0], post[1], SPEED);

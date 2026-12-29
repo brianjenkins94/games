@@ -1,7 +1,10 @@
 {
   "title": "Units that get stuck are found",
-  "why": "Each tick a watcher looks for units that finding a way has failed: gave up short of where they were sent, no nearer for 5 seconds, going to and fro between two tiles, or piled on each other. It's how pre-cut's pathing got better (games/war2/src/diag/pathology.ts there): it ran in its tests over 20 set scenes, as a group through a gap of one tile, around a building, and three long ones of random orders, and in a match, where it kept what led up to a fault (F-26). It only watches its own page's side.",
+  "why": "A watcher (stuck.ts) looks each tick for units that finding a way has failed: stopped more than a tile short of a place nobody has, no nearer for 5 seconds, going to and fro between two tiles, or within half a tile of another on the way for 2.5. It's how pre-cut's pathing got better (games/war2/src/diag/pathology.ts there). It only looks, and only at its own page's side. It watches every scene as it's played (F-28), whose test names the faults known: where two groups of one side meet in a gap of one tile they're held up and pile on each other, up to 75 ticks, one stops short where those before it stand in the only way, and one goes one way around those standing, turns back and goes the other. A match doesn't run it yet. Pre-cut's did, and kept what led up to a fault (F-26).",
   "parent": "F-3",
+  "owns": [
+    "util/match/stuck.ts"
+  ],
   "needs": [
     "F-24"
   ]

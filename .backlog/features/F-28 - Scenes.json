@@ -1,0 +1,12 @@
+{
+  "title": "Scenes",
+  "why": "A scene is a map, whose units start where, and what they're told when, as data: pre-cut's (games/war2/test/oracle/scenarios.ts there), and three long ones of two sides sent anywhere in a wood. The test plays each as fast as it goes, about 500 times the speed it's made for, and holds every unit to what its side is for: nobody stands in something or on another, all arrive, what a unit's moves say is where it went, and a page that reloads every 7 ticks gets there too. The ones with two sides are played again as two pages see them. war2's scenes.html plays them to watch, at a quarter to 8 times the speed, paused or by the step, with a ring around each unit that's found stuck (F-25). Its address says which and how fast: scenes.html?scene=a+gap+of+one+tile&speed=8. Pre-cut's with training, a rally point and a farm being built come with F-11 and F-12, and its queued orders and stops with F-23. It kept each scene's every tick to compare with; here a change that takes another good way isn't a fault.",
+  "parent": "F-3",
+  "owns": [
+    "util/match/scenes.ts"
+  ],
+  "needs": [
+    "F-24",
+    "F-25"
+  ]
+}

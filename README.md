@@ -20,7 +20,13 @@ machine's:
 npm run dev
 npm run build
 npm test
+npx playwright test
 ```
+
+The last plays the game in a browser, as `npm test` does too where a game has a spec (F-5). In the editor its pages are
+preview windows.
+
+war2's set scenes are played to watch at `scenes.html`, from a quarter to 8 times the speed (F-28).
 
 A push to `main` that passes CI publishes each at `https://brianjenkins94.github.io/games/<name>/`. The editor takes the
 cards from there: `?extension=https://brianjenkins94.github.io/games/cards` (F-7).

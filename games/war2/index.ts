@@ -2,6 +2,7 @@ import type { Match } from "../../util/match";
 import Phaser from "phaser";
 import { joinMatch } from "../../util/match";
 import { createScene } from "../../util/phaser/scene";
+import { control, showControls } from "./controls";
 import * as game from "./game";
 
 const PUBLISHED = "https://brianjenkins94.github.io/games/war2/";
@@ -9,7 +10,10 @@ const PUBLISHED = "https://brianjenkins94.github.io/games/war2/";
 const status = document.querySelector<HTMLElement>("#status");
 const invitation = document.querySelector<HTMLInputElement>("#invitation");
 
-function showStatus({ code, fault, full, team }: Match) {
+function showStatus(match: Match) {
+	const { code, fault, full, hosting, team } = match;
+
+	showControls(match, hosting);
 	status.textContent = team === undefined
 		? full
 			? "Both teams are taken"
@@ -47,6 +51,7 @@ new Phaser.Game({
 
 			const match = joinMatch(scene, game);
 
+			control(match);
 			setInterval(showStatus, 250, match);
 			document.querySelector("#invite").addEventListener("click", function() {
 				match.invite();

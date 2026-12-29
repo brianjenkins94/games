@@ -8,6 +8,30 @@ import { distance, FP } from "./simulation";
 const FOUND = 1;
 const CHECKED = 2;
 
+// How far apart two places are, across and down together.
+export function apart(one: Place, other: Place): number {
+	return Math.abs(one.x - other.x) + Math.abs(one.y - other.y);
+}
+
+// How near a straight line comes to a place, which is at one of its ends, or level with it.
+export function nearest(from: Place, to: Place, place: Place): number {
+	const dx = to.x - from.x;
+	const dy = to.y - from.y;
+	const away = (part: number) => Math.abs(from.x + dx * part - place.x) + Math.abs(from.y + dy * part - place.y);
+	const level = (each: number) => away(Math.min(Math.max(each, 0), 1));
+
+	return Math.min(
+		away(0),
+		away(1),
+		dx === 0
+			? Infinity
+			: level((place.x - from.x) / dx),
+		dy === 0
+			? Infinity
+			: level((place.y - from.y) / dy)
+	);
+}
+
 // What can be stood on, by the piece: each open tile has the number of the area it's in, which is what can be reached
 // from it without leaving its piece, and one that's blocked has none. Everything is as wide as its tile with the corners
 // cut off, so two touch when their middles are a tile apart, across and down together.
@@ -86,17 +110,21 @@ export class Ground {
 		return this.beside.get(area);
 	}
 
+	// (a corner of a tile that blocks can be stood on, as it's cut off)
 	canStand(place: Place): boolean {
-		const [column, row] = this.tileAt(place);
+		const at = this.tileAt(place);
 
-		return this.areaAt(column, row) !== 0 && this.tilesAround(column, row).every(([x, y]) => {
-			const middle = this.middleOf(x, y);
-
-			return this.areaAt(x, y) !== 0 || Math.abs(place.x - middle.x) + Math.abs(place.y - middle.y) >= (this.tile - CHECKED) * FP;
-		});
+		return [at, ...this.tilesAround(...at)].every((tile) => this.areaAt(...tile) !== 0 || apart(place, this.middleOf(...tile)) >= (this.tile - CHECKED) * FP);
 	}
 
-	// In a straight line, all the way. (how near a line comes to a middle is at one of its ends, or level with it)
+	// The tile one's in, or the open one beside it for one at the corner of one that blocks.
+	openTileAt(place: Place): [number, number] {
+		const at = this.tileAt(place);
+
+		return [at, ...this.tilesAround(...at)].filter((tile) => this.areaAt(...tile) !== 0).sort((one, other) => apart(place, this.middleOf(...one)) - apart(place, this.middleOf(...other)))[0] ?? at;
+	}
+
+	// In a straight line, all the way.
 	canGo(from: Place, to: Place): boolean {
 		const wide = this.tile * FP;
 		const dx = to.x - from.x;
@@ -116,23 +144,8 @@ export class Ground {
 			const rows = [enters, leaves].map((part) => Math.floor((from.y + dy * part) / wide));
 
 			for (let row = Math.min(...rows) - 1; row <= Math.max(...rows) + 1; row += 1) {
-				if (this.areaAt(column, row) === 0) {
-					const { y } = this.middleOf(column, row);
-
-					for (const part of [
-						0,
-						1,
-						dx === 0
-							? 0
-							: at((x - from.x) / dx),
-						dy === 0
-							? 0
-							: at((y - from.y) / dy)
-					]) {
-						if (Math.abs(from.x + dx * part - x) + Math.abs(from.y + dy * part - y) < (this.tile - FOUND) * FP) {
-							return false;
-						}
-					}
+				if (this.areaAt(column, row) === 0 && nearest(from, to, this.middleOf(column, row)) < (this.tile - FOUND) * FP) {
+					return false;
 				}
 			}
 		}
@@ -214,6 +227,9 @@ if (isEntry(import.meta)) {
 	assert.equal(ground.canGo(from(2, 0), from(3, 1)), true);
 	assert.equal(ground.canGo(from(0, 0), from(4, 1)), false);
 	assert.equal(ground.canGo(from(2, 0), from(2, 3)), false);
+
+	// along the side of one, over the corner of its tile
+	assert.equal(ground.canStand({ "x": from(1, 2).x + 31.9 * FP, "y": from(1, 2).y - 31.9 * FP }), true);
 
 	// beside one, and at the edge of the map, only as near as they're wide
 	assert.equal(ground.canStand(from(1, 1)), true);

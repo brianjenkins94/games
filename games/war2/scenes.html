@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>war2's scenes</title>
+	<style>
+		body {
+			display: flex;
+			flex-direction: column;
+			height: 100vh;
+			margin: 0;
+			color: #ffffff;
+			font-family: system-ui, sans-serif;
+			background-color: #1f2a24;
+		}
+
+		#game-container {
+			flex: 1;
+			min-height: 0;
+		}
+
+		#bar {
+			display: flex;
+			gap: 12px;
+			align-items: center;
+			padding: 6px 12px;
+		}
+	</style>
+</head>
+<body>
+	<div id="bar">
+		<label>Scene <select id="scene"></select></label>
+		<label>Speed <select id="speed"></select></label>
+		<button id="pause">Pause</button>
+		<button id="step">Step</button>
+		<span id="status"></span>
+	</div>
+	<div id="game-container"></div>
+	<script type="module" src="./scenes.ts"></script>
+</body>
+</html>

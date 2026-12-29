@@ -6,7 +6,6 @@ export const SPEED = 120;
 // How far a unit sees, in tiles.
 export const SIGHT = 4;
 
-const APART = 56;
 const TAP = 8;
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
 const EDGE = 24;
@@ -36,16 +35,9 @@ function chooseUnits(scene, pointer) {
 
 function sendUnits(scene, pointer) {
 	const chosen = scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
-	const across = Math.ceil(Math.sqrt(chosen.length));
-	const down = Math.ceil(chosen.length / across);
 	const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
 
-	for (const [index, unit] of chosen.entries()) {
-		const column = index % across - (across - 1) / 2;
-		const row = Math.floor(index / across) - (down - 1) / 2;
-
-		moveTo(unit, x + column * APART, y + row * APART, SPEED);
-	}
+	moveTo(chosen, x, y, SPEED);
 }
 
 // A drag chooses units, and so does a tap on one. A tap anywhere else sends those chosen there.

@@ -1,5 +1,5 @@
 {
   "title": "A match played again",
-  "why": "What went wrong in a match is kept and played again to see why: the state a while before, the orders since, and what it came to, which it has to come to again. Pre-cut's kept the last 9 seconds always, saved one as a test, and let an agent stop the match, step it, change its speed, send a unit and read where each had been (games/war2/src/diag and src/browser/tools.ts there). Each page keeps its own side and every move from the start already (F-3), so what's missing is its orders, and stopping: a match has as many clocks as players, so they'd have to agree to it.",
+  "why": "What went wrong in a match is kept and played again to see why: the state a while before, the orders since, and what it came to, which it has to come to again. Pre-cut's kept the last 9 seconds always, saved one as a test, and let an agent stop the match, step it, change its speed, send a unit and read where each had been (games/war2/src/diag and src/browser/tools.ts there). Each page keeps its own side and every move from the start already (F-3), and its host stops it, steps it and sets its speed, so what's missing is its orders.",
   "parent": "F-3"
 }

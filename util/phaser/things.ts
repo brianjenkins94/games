@@ -7,7 +7,7 @@ interface Things {
 	"kinds": Map<string, object>;
 	"entities": Map<any, number>;
 	"byEntity": any[];
-	"send"?: (thing, x: number, y: number, speed?: number) => void;
+	"send"?: (things: any[], x: number, y: number, speed?: number) => void;
 }
 
 const known = new WeakMap<object, Things>();
@@ -92,19 +92,30 @@ export function thingsNamed(scene, name: string): any[] {
 	].map((entity) => things.byEntity[entity]);
 }
 
-// At `speed`, in pixels a second as Phaser has it, or there by the next frame.
+// At `speed`, in pixels a second as Phaser has it, or there by the next frame. Several go together, each to a place of
+// its own.
 export function moveTo(thing, x: number, y: number, speed?: number) {
-	const things = thingsOf(thing.scene);
-	const entity = things.entities.get(thing);
+	const sent = [thing].flat();
 
-	if (entity === undefined) {
+	if (sent.length === 0) {
+		return;
+	}
+
+	const things = thingsOf(sent[0].scene);
+	const [entity] = sent.map((each) => things.entities.get(each));
+
+	if (sent.some((each) => !things.entities.has(each))) {
 		throw new Error("Unable to move a thing with no name.");
 	}
 
 	if (things.send !== undefined) {
-		things.send(thing, x, y, speed);
+		things.send(sent, x, y, speed);
 
 		return;
+	}
+
+	if (sent.length > 1) {
+		throw new Error("Not yet implemented.");
 	}
 
 	addComponent(things.world, entity, things.order);
@@ -136,7 +147,7 @@ export function carryOutOrders(scene, delta = 0) {
 }
 
 // What a match (util/match) does with a scene: a rule's orders go to `send`, not straight to its things.
-export function sendOrders(scene, send: (thing, x: number, y: number, speed?: number) => void) {
+export function sendOrders(scene, send: (things: any[], x: number, y: number, speed?: number) => void) {
 	thingsOf(scene).send = send;
 }
 
