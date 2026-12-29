@@ -1,0 +1,45 @@
+{
+  "name": "cards",
+  "displayName": "Cards",
+  "description": "A game's rules as cards, in a tab beside the editor's Margin, each beside the code it's read from.",
+  "publisher": "brianjenkins94",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "browser": "extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "paneViews": [
+      {
+        "id": "cards",
+        "label": "Cards",
+        "title": "The game's rules, each beside its code, to change from here"
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsx build.ts",
+    "dev": "tsx dev.ts",
+    "test": "silo test --inline --run \"node --import tsx\""
+  },
+  "dependencies": {
+    "@brianjenkins94/editor-api": "https://brianjenkins94.github.io/editor/packages/editor-api@latest.tgz",
+    "@brianjenkins94/util": "https://brianjenkins94.github.io/lib/util@latest.tgz",
+    "typescript": "^6"
+  },
+  "devDependencies": {
+    "@brianjenkins94/backlog": "https://brianjenkins94.github.io/editor/packages/backlog@latest.tgz",
+    "@brianjenkins94/silo": "https://brianjenkins94.github.io/editor/packages/silo@latest.tgz",
+    "@types/vscode": "latest",
+    "cmd-ts": "latest",
+    "tsx": "latest",
+    "vite": "latest"
+  },
+  "engines": {
+    "node": ">=24.0.0",
+    "vscode": "*"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "title": "Cards",
+  "why": "A game's rules show as cards in a tab of their own beside the editor's Margin, each beside the lines it was read from and boxed with the rest of its function, so a game can be changed from there with its code in front of whoever's making it (the editor's F-268). The tab holds only what's a game's. What's true of any program, like its steps, their comments and what a run did, is the Margin's to show (the editor's F-57). Cards are read from the code each time it changes and never kept, so there's nothing to disagree with it: changing a card's words, choosing another thing or removing the card changes its own lines, and a rule changed by hand changes its card, or shows as Code where no card says it. A card is placed by a BABLR span (editor-api's annotations), never a line, so it stays on its code, and is named by its statements' spans, whose ids come from what they say. A change finds those spans in the code as it is then: where that code is gone or says something else, it's refused. TypeScript's parser is what tells a rule from other code. While BABLR can't parse a file, its cards are only read. The first cards are the ones Dozer's rules need. It's an extension of the editor's that takes only what the editor publishes, its pane types, so it's made here without changing the editor, and loads into any editor by address (?extension=). `npm run dev` in packages/cards builds it at each save, serves it, and says the address to open, where the editor reloads as it's built.",
+  "owns": [
+    "npm:@brianjenkins94/editor-api",
+    "npm:@types/vscode",
+    "packages/cards/"
+  ],
+  "questions": [
+    {
+      "id": "publish",
+      "text": "Where does the built extension live, so the editor can load it without a machine serving it? This repository publishes no pages yet, and a site's extensions.json can name one, which then loads without asking."
+    }
+  ],
+  "untested": "The reader has its test. What asks it and draws it, extension.ts, needs the editor, where a mistake is an empty tab or a card that changes nothing."
+}

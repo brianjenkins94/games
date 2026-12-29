@@ -33,6 +33,7 @@ git worktree add --detach ../games-reference pre-cut
 ## Where things are
 
 - `games/`: the games, each a feature in `.backlog/features/`.
+- `packages/`: what games are made with. `cards/` shows a game's rules in a tab beside the editor's Margin (F-7).
 - `util/`: what games share, imported by a relative path (F-6).
 - `.backlog/`: what's been decided. Features (`F-*`) say what each part is for and own its files, or are ideas with no
   code yet; decisions (`D-*`) say why.
