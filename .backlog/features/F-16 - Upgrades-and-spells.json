@@ -1,0 +1,10 @@
+{
+  "title": "Upgrades and spells",
+  "why": "A side improves its weapons and armor, its town hall becomes a keep and then a castle, which allow more units and buildings, and some units cast spells. Pre-cut had the table of what allows what, and nothing that used it.",
+  "parent": "F-4",
+  "needs": [
+    "F-8",
+    "F-12",
+    "F-13"
+  ]
+}

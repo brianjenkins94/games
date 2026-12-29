@@ -1,0 +1,203 @@
+import { isEntry } from "@brianjenkins94/util/env";
+import { keepMoving } from "../../util/match";
+import { load } from "../../util/phaser/Tilemap";
+import { field } from "./levels/field";
+import { dragged, followPointer, lookAtUnits, moveView, SIGHT, SPEED } from "./rules";
+
+export const name = "war2";
+
+export const teams = ["blue", "red"];
+
+// What a player's units are held to by the others'.
+export const limits = {
+	"across": field.width,
+	"down": field.height,
+	"tile": field.tilewidth,
+	"sight": SIGHT,
+	"speed": SPEED
+};
+
+const VIEW = { "width": 1280, "height": 704 };
+
+const pens = new WeakMap<object>();
+
+function drawChosen(scene) {
+	const pen = pens.get(scene);
+	const pointer = scene.input.activePointer;
+
+	pen.clear().lineStyle(4, 0xFFFFFF);
+
+	for (const unit of teams.flatMap((team) => scene.query(team))) {
+		if (unit.getData("chosen")) {
+			pen.strokeEllipse(unit.x, unit.y + 20, 48, 20);
+		}
+	}
+
+	if (pointer.isDown) {
+		pen.strokeRectShape(dragged(scene, pointer));
+	}
+}
+
+const systems = [
+	moveView,
+	keepMoving,
+	drawChosen
+];
+
+export function preload(scene) {
+	load(scene, "field", field);
+}
+
+export function create(scene) {
+	scene.scale.setGameSize(VIEW.width, VIEW.height);
+	scene.cameras.main.setBounds(0, 0, field.width * field.tilewidth, field.height * field.tileheight);
+	scene.events.on("joined", () => { lookAtUnits(scene); });
+	pens.set(scene, scene.add.graphics());
+	scene.input.on("pointerup", (pointer) => { followPointer(scene, pointer); });
+}
+
+export function update(scene, time, delta) {
+	for (const system of systems) {
+		system(scene, delta);
+	}
+}
+
+if (isEntry(import.meta)) {
+	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
+	const { setTimeout } = await import("node:timers/promises");
+	const { createHub, pipe } = await import("@brianjenkins94/hub");
+	const { until } = await import("@brianjenkins94/util/until");
+	const { Match } = await import("../../util/match");
+	const { FP } = await import("../../util/match/simulation");
+	const { play } = await import("../../util/phaser/headless");
+	const { moveTo } = await import("../../util/phaser/things");
+
+	const FASTER = 10;
+	const pages = new Map<string, string>();
+	const crossed: string[] = [];
+
+	// an instance of the game, whose links to the others are WebRTC's in a browser
+	async function opened(player: string) {
+		const { scene } = await play({ "name": name, "preload": preload, "create": create });
+		const match = new Match(scene, {
+			"hub": createHub({ "id": player }),
+			"keep": {
+				"read": () => pages.get(player) ?? null,
+				"write": (text) => { pages.set(player, text); }
+			},
+			"limits": limits,
+			"name": name,
+			"now": () => Date.now() * FASTER,
+			"player": player,
+			"teams": teams
+		});
+		const links = new Set<{ "close": () => void }>();
+		const beats = setInterval(() => { match.beat(); }, 5);
+
+		return {
+			"match": match,
+			"scene": scene,
+			"linkTo": function(host) {
+				const ends = pipe();
+
+				for (const end of ends) {
+					const { send } = end;
+
+					end.send = function(message) {
+						crossed.push(JSON.stringify(message));
+						send(message);
+					};
+				}
+
+				match.link(ends[0]);
+				host.match.link(ends[1]);
+				host.links.add(ends[1]);
+			},
+			"links": links,
+			"close": function() {
+				clearInterval(beats);
+
+				for (const link of links) {
+					link.close();
+				}
+			}
+		};
+	}
+
+	const places = ({ scene }, team: string) => scene.query(team).map(({ x, y }) => [
+		Math.round(x),
+		Math.round(y)
+	]);
+	const tap = ({ scene }, [x, y]: number[]) => {
+		followPointer(scene, {
+			"downX": x,
+			"downY": y,
+			"x": x,
+			"y": y
+		});
+	};
+
+	const told = ([x, y]: number[]) => crossed.some((message) => message.includes(`"x":${String(x * FP)},"y":${String(y * FP)}`));
+	const there = async (instance, team: string, [x, y]: number[]) => until(`${team} to be at ${String(x)}, ${String(y)}`, () => places(instance, team).some((place) => place[0] === x && place[1] === y));
+
+	let first = await opened("first");
+
+	first.match.takeTurn();
+	await until("the first to have a team", () => first.match.team === "blue");
+
+	const second = await opened("second");
+
+	second.linkTo(first);
+	await until("the second to have the other", () => second.match.team === "red");
+
+	const [scout] = places(first, "blue");
+	const [post] = places(second, "red");
+	const aside = [scout[0] + 7, scout[1] - 53];
+	const near = [post[0] - 150, post[1] + 11];
+
+	// a unit goes somewhere out of sight: no rule of the other's finds it, and nothing that crosses says where it is
+	tap(first, scout);
+	tap(first, aside);
+	await there(first, "blue", aside);
+	await setTimeout(200);
+	assert.equal(places(first, "blue").length, 4);
+	assert.deepEqual([
+		places(second, "blue"),
+		places(first, "red")
+	], [[], []]);
+	assert.equal(told(aside) || told(scout), false);
+
+	// it comes near the other's: both see it, where it is, and what it did before is told with it
+	tap(first, near);
+	await there(first, "blue", near);
+	await there(second, "blue", near);
+	assert.equal(places(second, "blue").length, 1);
+	await until("the first to see the other's", () => places(first, "red").some((place) => place[0] === post[0] && place[1] === post[1]));
+	assert.equal(told(aside), true);
+
+	// nobody orders the other's
+	moveTo(second.scene.query("blue")[0], post[0], post[1], SPEED);
+
+	// its page reloads while the other's plays on: its side is as it was, and the other's still believes it
+	first.close();
+	second.match.takeTurn();
+	first = await opened("first");
+	first.linkTo(second);
+	await there(first, "blue", near);
+
+	// and it goes out of sight again
+	tap(first, near);
+	tap(first, scout);
+	await until("the second to lose sight of it", () => places(second, "blue").length === 0);
+	await there(first, "blue", scout);
+	assert.equal(second.match.fault, undefined);
+
+	// one that goes faster than a unit goes is caught as soon as it's seen
+	moveTo(first.scene.query("blue")[0], near[0], near[1], SPEED * 5);
+	await until("the second to catch it", () => second.match.fault !== undefined);
+	assert.match(second.match.fault, /blue's unit 1: it went at 600/);
+	assert.deepEqual(places(second, "blue"), []);
+	assert.equal(first.match.fault, undefined);
+
+	process.exit();
+}

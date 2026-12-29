@@ -1,0 +1,8 @@
+{
+  "title": "Training",
+  "why": "A building makes units, one at a time from a queue, for what they cost, and sends them where it's told. Pre-cut had the queue and where they're sent, without the cost.",
+  "parent": "F-4",
+  "needs": [
+    "F-11"
+  ]
+}

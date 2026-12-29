@@ -1,4 +1,4 @@
-import { addComponent, addEntity, createWorld, hasComponent, query, removeComponent, removeEntity } from "bitecs";
+import { addComponent, addEntity, createWorld, query, removeComponent, removeEntity } from "bitecs";
 
 interface Things {
 	"world": object;
@@ -7,15 +7,8 @@ interface Things {
 	"kinds": Map<string, object>;
 	"entities": Map<any, number>;
 	"byEntity": any[];
-	"send"?: (order: Order) => void;
+	"send"?: (thing, x: number, y: number, speed?: number) => void;
 }
-
-export interface Order { "thing": number; "x": number; "y": number; "speed"?: number }
-
-export interface ThingState { "thing": number; "x": number; "y": number; "order"?: Order }
-
-// How far a thing here can be from where the host has it before it is put there: closer, and it is only a moment behind.
-const CLOSE = 16;
 
 const known = new WeakMap<object, Things>();
 
@@ -99,13 +92,6 @@ export function thingsNamed(scene, name: string): any[] {
 	].map((entity) => things.byEntity[entity]);
 }
 
-function giveOrder({ order, world }: Things, { thing, x, y, speed }: Order) {
-	addComponent(world, thing, order);
-	order.x[thing] = x;
-	order.y[thing] = y;
-	order.speed[thing] = speed;
-}
-
 // At `speed`, in pixels a second as Phaser has it, or there by the next frame.
 export function moveTo(thing, x: number, y: number, speed?: number) {
 	const things = thingsOf(thing.scene);
@@ -115,18 +101,16 @@ export function moveTo(thing, x: number, y: number, speed?: number) {
 		throw new Error("Unable to move a thing with no name.");
 	}
 
-	const order = {
-		"thing": entity,
-		"x": x,
-		"y": y,
-		"speed": speed
-	};
+	if (things.send !== undefined) {
+		things.send(thing, x, y, speed);
 
-	if (things.send === undefined) {
-		giveOrder(things, order);
-	} else {
-		things.send(order);
+		return;
 	}
+
+	addComponent(things.world, entity, things.order);
+	things.order.x[entity] = x;
+	things.order.y[entity] = y;
+	things.order.speed[entity] = speed;
 }
 
 export function carryOutOrders(scene, delta = 0) {
@@ -151,45 +135,21 @@ export function carryOutOrders(scene, delta = 0) {
 	}
 }
 
-// What a match (util/match) shares a scene by. Its orders go to `send`, not straight to its things.
-export function shareThings(scene, send: (order: Order) => void) {
-	const things = thingsOf(scene);
-	const { byEntity, order, position, world } = things;
+// What a match (util/match) does with a scene: a rule's orders go to `send`, not straight to its things.
+export function sendOrders(scene, send: (thing, x: number, y: number, speed?: number) => void) {
+	thingsOf(scene).send = send;
+}
 
-	things.send = send;
+// A thing out of sight is on the scene still, and no rule finds it.
+export function setInSight(thing, seen: boolean) {
+	const things = thingsOf(thing.scene);
+	const entity = things.entities.get(thing);
 
-	return {
-		"nameOf": (thing: number): string | undefined => byEntity[thing]?.name,
-		"order": (given: Order) => { giveOrder(things, given); },
-		"read": (): ThingState[] => [
-			...query(world, [position])
-		].map((thing) => ({
-			"thing": thing,
-			"x": position.x[thing],
-			"y": position.y[thing],
-			...hasComponent(world, thing, order)
-				? {
-						"order": {
-							"thing": thing,
-							"x": order.x[thing],
-							"y": order.y[thing],
-							"speed": order.speed[thing]
-						}
-					}
-				: {}
-		})),
-		"write": function(state: ThingState[]) {
-			for (const { thing, x, y, "order": given } of state) {
-				if (Math.hypot(x - position.x[thing], y - position.y[thing]) > CLOSE || (given === undefined && !hasComponent(world, thing, order))) {
-					removeComponent(world, thing, order);
-					position.x[thing] = x;
-					position.y[thing] = y;
-				}
+	if (seen) {
+		addComponent(things.world, entity, kindOf(things, thing.name));
+	} else {
+		removeComponent(things.world, entity, kindOf(things, thing.name));
+	}
 
-				if (given !== undefined) {
-					giveOrder(things, given);
-				}
-			}
-		}
-	};
+	thing.setVisible(seen);
 }

@@ -1,0 +1,10 @@
+{
+  "title": "Ships and flyers",
+  "why": "Units that go on water or in the air, transports that carry others over, and oil, which ships need. Pre-cut had their table alone.",
+  "parent": "F-4",
+  "needs": [
+    "F-9",
+    "F-10",
+    "F-12"
+  ]
+}

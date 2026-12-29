@@ -5,7 +5,7 @@
   },
   "api": [
     "games/dozer/game.ts",
-    "games/rts/game.ts",
+    "games/war2/game.ts",
     "packages/cards/extension.ts"
   ]
 }

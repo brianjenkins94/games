@@ -1,0 +1,5 @@
+{
+  "title": "Finding a way",
+  "why": "Maps have trees, water and rock, and units go around them, and around buildings and each other, without getting stuck. The hardest piece, and the one pre-cut worked on most: a flow field for distance, a local search up close, taking turns in a corridor, formations, and a detector for units that get stuck (games/war2/src/sim and src/diag there). It's behind moveTo, so no rule changes for it. It goes in the match's `step` (util/match/simulation.ts), as whoever checks a unit's history runs it again. A unit that went around another its checker can't see would come out somewhere else, so either what it's told has the way taken, not only where it was sent, or units pass through those unseen. Pre-cut's arrays don't stretch to an enormous map (F-14): each place units were sent kept 5 bytes for every tile of the map, for the last 64 places, so 84 MB each at 4096 by 4096, and the local search kept 256 bytes for every tile though it only looked 6 tiles around. The way across is to be found from piece to piece first, and tile by tile only in the pieces it goes through.",
+  "parent": "F-4"
+}

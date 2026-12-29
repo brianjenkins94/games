@@ -1,0 +1,8 @@
+{
+  "title": "Fog",
+  "why": "A side sees what its units see, and remembers the ground it has seen. The other's units already come and go by what's in sight, and what isn't is never sent (F-3). What's left is to show it: the ground nobody sees is dark, what was seen is dim, and each kind of unit sees as far as it does. Pre-cut drew it (games/war2/src/render/fog.ts there). Its way is worth keeping: the fog is by the piece, painted again only when what's seen in it or a tile around it changes, and what each side has seen is kept by the piece too (F-14).",
+  "parent": "F-4",
+  "needs": [
+    "F-3"
+  ]
+}

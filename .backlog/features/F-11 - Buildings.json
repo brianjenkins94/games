@@ -1,0 +1,9 @@
+{
+  "title": "Buildings",
+  "why": "A worker puts up a building where there's room, over time, for what it costs. It blocks the way, can be destroyed, and farms say how many units a side can feed. Pre-cut had the placing, its ghost under the pointer and the building time, without the cost.",
+  "parent": "F-4",
+  "needs": [
+    "F-9",
+    "F-10"
+  ]
+}

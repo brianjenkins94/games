@@ -1,0 +1,8 @@
+{
+  "title": "Maps made by hand",
+  "why": "War2's ground comes from a function, so nobody has drawn it. A map someone paints is kept in files, a piece or a few to each, and fetched as the view or a unit nears, as `addPieces` has its tiles at once today and a file takes time.",
+  "parent": "F-4",
+  "needs": [
+    "F-14"
+  ]
+}

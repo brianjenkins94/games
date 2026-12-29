@@ -1,0 +1,8 @@
+{
+  "title": "The small map",
+  "why": "A square in the corner shows the whole map, where a player's units are and where the view is, and a click on it moves the view there: on a map of 1024 by 1024 there's no other way to find one's way back. Pre-cut's painted every tile to a pixel once and shrank that (games/war2/src/render/Minimap.ts there), which is to be done by the piece here, as it's reached.",
+  "parent": "F-4",
+  "needs": [
+    "F-14"
+  ]
+}

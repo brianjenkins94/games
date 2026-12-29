@@ -1,20 +1,54 @@
 import type { Hub, RtcLink, Transport } from "@brianjenkins94/hub";
-import type { Order, ThingState } from "../phaser/things";
+import type { Limits } from "./history";
+import type { Look, OtherState, OwnState, Sealed, Seen, Shown } from "./sides";
+import type { Place } from "./simulation";
 import { createHub, dataChannelTransport, joinLobby } from "@brianjenkins94/hub";
 import { linkPreviewHost, relayLoggerToHub, reportMetrics, watchPeerConnection } from "@brianjenkins94/observability";
-import { carryOutOrders, shareThings } from "../phaser/things";
+import { sendOrders, setInSight } from "../phaser/things";
+import { OtherSide, OwnSide } from "./sides";
+import { FP } from "./simulation";
 
 const BEAT = 50;
 const HERE_EVERY = 1000;
 const GONE_AFTER = 5000;
 const RETRY = 5000;
+// A page that comes back sooner goes on with the match it was in.
+const KEPT_FOR = 60000;
+// (as long as this at most is made up at once, so a machine that slept doesn't play on alone)
+const AT_MOST = 1000;
+// How far from where it's drawn a unit can be to go there, not be put there.
+const CLOSE = 128;
+
+const TOPICS = [
+	"here",
+	"seats",
+	"look",
+	"sealed",
+	"seen",
+	"shown"
+] as const;
 
 interface Here { "player": string; "code"?: string }
 
-interface Given { "player": string; "order": Order }
+// Who hosts brings players together, and has nothing of the match but this. Everyone keeps the last one it said, so
+// whoever hosts next goes on from it.
+interface Seats { "id": string; "seats": Record<string, string>; "code"?: string }
 
-// Everyone keeps the last one the host said, so whoever hosts next goes on from it.
-interface State { "seats": Record<string, string>; "things": ThingState[]; "code"?: string }
+// (between two players, and each says who it's for)
+interface Between { "from": string; "to": string; "message": unknown }
+
+interface Kept extends Seats { "at": number; "team"?: string; "own"?: OwnState; "others": Record<string, OtherState> }
+
+export interface MatchOptions {
+	"hub": Hub;
+	"limits": Limits;
+	"name": string;
+	"player": string;
+	"teams": string[];
+	"now"?: () => number;
+	// Where this page keeps its side, which no other has, for when it reloads.
+	"keep"?: { "read": () => string | null; "write": (text: string) => void };
+}
 
 const matches = new WeakMap<object, Match>();
 
@@ -26,37 +60,77 @@ export class Match {
 	private readonly heard = new Map<string, number>();
 	private readonly hub: Hub;
 	private readonly player: string;
-	private readonly scene;
+	private readonly keep: MatchOptions["keep"];
+	private readonly limits: Limits;
+	private readonly now: () => number;
+	private readonly others = new Map<string, { "team": string; "side": OtherSide }>();
 	private readonly teams: string[];
-	private readonly things: ReturnType<typeof shareThings>;
+	private readonly scene;
+	private readonly units: Record<string, { "thing": any; "start": Place }[]>;
 	private readonly watching;
-	private advancedAt = performance.now();
+	private advancedAt: number;
+	private busy = Promise.resolve();
 	private guests = 0;
+	private id: string | undefined;
+	private kept: Kept | undefined;
 	private online = false;
+	private own: { "team": string; "id": string; "side": OwnSide } | undefined;
 	private saidHereAt = -Infinity;
 	private seats: Record<string, string> = {};
 	private turn = false;
 
-	constructor(scene, hub: Hub, name: string, teams: string[], player: string) {
+	constructor(scene, { hub, keep, limits, name, now = Date.now, player, teams }: MatchOptions) {
 		this.hub = hub;
+		this.keep = keep;
+		this.limits = limits;
 		this.name = name;
+		this.now = now;
+		this.advancedAt = now();
 		this.player = player;
 		this.scene = scene;
 		this.teams = teams;
+		this.kept = JSON.parse(keep?.read() ?? "null") ?? undefined;
 		this.watching = {
 			"log": relayLoggerToHub(hub, name),
 			"metrics": reportMetrics(hub, { "source": name })
 		};
-		this.things = shareThings(scene, (order) => { hub.publish(this.subject("order"), { "player": player, "order": order } satisfies Given); });
+		// (each is known by its place in the level, which every page has)
+		this.units = Object.fromEntries(teams.map((team) => [
+			team,
+			scene.query(team).map((thing) => ({
+				"thing": thing,
+				"start": {
+					"x": Math.round(thing.x * FP),
+					"y": Math.round(thing.y * FP)
+				}
+			}))
+		]));
 
+		for (const { thing } of Object.values(this.units).flat()) {
+			setInSight(thing, false);
+		}
+
+		sendOrders(scene, (thing, x, y, speed) => { this.send(thing, x, y, speed); });
 		hub.subscribe(this.subject("here"), (data) => { this.seat(data as Here); });
-		hub.subscribe(this.subject("order"), (data) => { this.take(data as Given); });
-		hub.subscribe(this.subject("state"), (data) => { this.follow(data as State); });
+		hub.subscribe(this.subject("seats"), (data) => { this.follow(data as Seats); });
+		this.hear("look", async (from, look) => { await this.answerLook(from, look as Look); });
+		this.hear("sealed", async (from, sealed) => { await this.hearSealed(from, sealed as Sealed); });
+		this.hear("seen", async (from, seen) => { await this.answerSeen(from, seen as Seen); });
+		this.hear("shown", async (from, shown) => { await this.hearShown(from, shown as Shown); });
 		matches.set(scene, this);
 	}
 
 	get team(): string | undefined {
 		return this.teams.find((team) => this.seats[team] === this.player);
+	}
+
+	// What another player did that can't be done, if anything.
+	get fault(): string | undefined {
+		return [
+			...this.others.values()
+		].map(({ side, team }) => (side.fault === undefined
+			? undefined
+			: `${team}'s ${side.fault}`)).find((fault) => fault !== undefined);
 	}
 
 	get full(): boolean {
@@ -67,11 +141,7 @@ export class Match {
 	link(transport: Transport) {
 		return this.hub.link(transport, {
 			"requests": [],
-			"topics": [
-				this.subject("here"),
-				this.subject("order"),
-				this.subject("state")
-			]
+			"topics": TOPICS.map((topic) => this.subject(topic))
 		});
 	}
 
@@ -108,20 +178,43 @@ export class Match {
 		this.advance();
 
 		if (this.hosting) {
-			this.hub.publish(this.subject("state"), {
+			this.hub.publish(this.subject("seats"), {
+				"id": this.id,
 				"seats": this.seats,
-				"things": this.things.read(),
 				"code": this.code
-			} satisfies State);
+			} satisfies Seats);
+		}
+
+		for (const [player, { side }] of this.others) {
+			this.tell("look", player, side.look());
 		}
 	}
 
-	// Everyone's things go on between what the host says, so they move smoothly, and with a page hidden too.
+	// A side is simulated here as time passes, with a page hidden too, and drawn as it is.
 	advance() {
-		const now = performance.now();
+		const now = this.now();
+		const elapsed = Math.min(now - this.advancedAt, AT_MOST);
 
-		carryOutOrders(this.scene, now - this.advancedAt);
 		this.advancedAt = now;
+		this.own?.side.advance(elapsed);
+
+		if (this.own !== undefined) {
+			this.draw();
+		}
+
+		for (const { side, team } of this.others.values()) {
+			for (const [index, place] of side.places().entries()) {
+				if (place !== undefined) {
+					this.approach(this.units[team][index].thing, place, elapsed);
+				}
+			}
+		}
+	}
+
+	private draw() {
+		for (const [index, { x, y }] of this.own.side.drawn().entries()) {
+			Object.assign(this.units[this.own.team][index].thing, { "x": x / FP, "y": y / FP });
+		}
 	}
 
 	invite(): string {
@@ -131,7 +224,7 @@ export class Match {
 		return this.code;
 	}
 
-	private subject(what: "here" | "order" | "state") {
+	private subject(what: typeof TOPICS[number]) {
 		return `app.${this.name}.${what}`;
 	}
 
@@ -147,11 +240,21 @@ export class Match {
 
 	private host() {
 		this.hosting = true;
+
+		// (a save reloads every page of a match at once, and the first back has only what it kept)
+		if (this.id === undefined && this.kept !== undefined && Date.now() - this.kept.at < KEPT_FOR) {
+			this.id = this.kept.id;
+			this.seats = this.kept.seats;
+		}
+
+		this.id ??= crypto.randomUUID();
 		this.watching.log.info("hosting");
 
 		for (const player of Object.values(this.seats)) {
 			this.heard.set(player, performance.now());
 		}
+
+		this.sit();
 	}
 
 	private seat({ player, code }: Here) {
@@ -167,29 +270,180 @@ export class Match {
 			if (free !== undefined) {
 				this.seats = { ...this.seats, [free]: player };
 				this.watching.log.info(`${player} plays ${free}`);
+				this.sit();
 			}
 		}
 	}
 
-	private take({ player, "order": { thing, x, y, speed } }: Given) {
-		const team = this.things.nameOf(thing);
-
-		if (this.hosting && team !== undefined && this.seats[team] === player && Number.isFinite(x) && Number.isFinite(y) && (speed === undefined || speed > 0)) {
-			this.watching.log.debug(`${team} sends ${String(thing)} to ${String(Math.round(x))}, ${String(Math.round(y))}`);
-			this.things.order({
-				"thing": thing,
-				"x": x,
-				"y": y,
-				"speed": speed
-			});
+	private follow({ id, seats, code }: Seats) {
+		if (!this.hosting) {
+			this.id = id;
+			this.seats = seats;
+			this.code = code ?? this.code;
+			this.sit();
 		}
 	}
 
-	private follow({ seats, things, code }: State) {
-		if (!this.hosting) {
-			this.seats = seats;
-			this.code = code ?? this.code;
-			this.things.write(things);
+	// Each player's side is as this page has it, from the level's start or from what it kept.
+	private sit() {
+		const { team } = this;
+
+		if (team !== undefined && (this.own?.team !== team || this.own.id !== this.id)) {
+			const kept = this.kept?.id === this.id && this.kept.team === team
+				? this.kept
+				: undefined;
+
+			this.kept = kept;
+			this.others.clear();
+			this.own = {
+				"team": team,
+				"id": this.id,
+				"side": new OwnSide(this.units[team].map(({ start }) => start), this.limits, kept?.own)
+			};
+
+			for (const [each, units] of Object.entries(this.units)) {
+				for (const { thing } of units) {
+					setInSight(thing, each === team);
+				}
+			}
+
+			this.draw();
+			this.scene.events.emit("joined");
+		}
+
+		for (const [each, player] of Object.entries(this.seats)) {
+			if (this.own !== undefined && player !== this.player && this.others.get(player)?.team !== each) {
+				for (const [gone, { "team": theirs }] of this.others) {
+					if (theirs === each) {
+						this.others.delete(gone);
+					}
+				}
+
+				for (const { thing } of this.units[each]) {
+					setInSight(thing, false);
+				}
+
+				this.others.set(player, {
+					"team": each,
+					"side": new OtherSide(this.units[each].map(({ start }) => start), this.limits, this.own.side, this.now, this.kept?.others[player])
+				});
+			}
+		}
+	}
+
+	private send(thing, x: number, y: number, speed?: number) {
+		const unit = this.own === undefined
+			? -1
+			: this.units[this.own.team].findIndex((each) => each.thing === thing);
+
+		if (speed === undefined) {
+			throw new Error("Unable to move a unit in a match with no speed.");
+		}
+
+		if (unit !== -1) {
+			const { across, down, tile } = this.limits;
+
+			this.own.side.send(unit, {
+				"x": Math.round(Math.min(Math.max(x, 0), across * tile) * FP),
+				"y": Math.round(Math.min(Math.max(y, 0), down * tile) * FP)
+			}, speed);
+			this.watching.log.debug(`${this.own.team} sends ${String(unit + 1)} to ${String(Math.round(x))}, ${String(Math.round(y))}`);
+		}
+	}
+
+	// One at a time, in the order they came, as each goes on from the last.
+	private hear(topic: typeof TOPICS[number], listener: (from: string, message: unknown) => Promise<void>) {
+		this.hub.subscribe(this.subject(topic), (data) => {
+			const { from, to, message } = data as Between;
+
+			if (to === this.player && this.others.has(from)) {
+				this.busy = this.busy.then(async () => listener(from, message)).catch((error: unknown) => {
+					this.watching.log.warn(`Unable to read what ${from} sent: ${String(error)}`);
+				});
+			}
+		});
+	}
+
+	private tell(topic: typeof TOPICS[number], to: string, message: unknown) {
+		if (message !== undefined) {
+			this.hub.publish(this.subject(topic), {
+				"from": this.player,
+				"to": to,
+				"message": message
+			} satisfies Between);
+		}
+	}
+
+	private async answerLook(from: string, look: Look) {
+		const answer = await this.own?.side.answerLook(from, look);
+
+		// (kept before it's told, as what's sealed can't be taken back)
+		this.save();
+		this.tell("sealed", from, answer);
+	}
+
+	private async hearSealed(from: string, sealed: Sealed) {
+		const answer = await this.others.get(from)?.side.hearSealed(sealed);
+
+		this.save();
+		this.tell("seen", from, answer);
+	}
+
+	private async answerSeen(from: string, seen: Seen) {
+		const { team } = this.others.get(from);
+
+		this.tell("shown", from, await this.own?.side.answerSeen(from, seen, this.units[team].length));
+	}
+
+	private async hearShown(from: string, shown: Shown) {
+		const { side, team } = this.others.get(from);
+		const before = side.fault;
+		const changed = await side.hearShown(shown);
+
+		for (const unit of changed?.came ?? []) {
+			const { x, y } = side.places()[unit];
+			const { thing } = this.units[team][unit];
+
+			Object.assign(thing, { "x": x / FP, "y": y / FP });
+			setInSight(thing, true);
+			this.watching.log.debug(`${team}'s ${String(unit + 1)} comes into sight`);
+		}
+
+		for (const unit of changed?.went ?? []) {
+			setInSight(this.units[team][unit].thing, false);
+			this.watching.log.debug(`${team}'s ${String(unit + 1)} goes out of sight`);
+		}
+
+		if (side.fault !== before) {
+			this.watching.log.warn(`${from} cheats: ${this.fault}`);
+		}
+
+		this.save();
+	}
+
+	private approach(thing, place: Place, elapsed: number) {
+		const dx = place.x / FP - thing.x;
+		const dy = place.y / FP - thing.y;
+		const left = Math.hypot(dx, dy);
+		// (twice as fast as one goes, to catch up with where it's just been said to be)
+		const part = left > CLOSE || left === 0
+			? 1
+			: Math.min(1, 2 * this.limits.speed * elapsed / 1000 / left);
+
+		Object.assign(thing, { "x": thing.x + dx * part, "y": thing.y + dy * part });
+	}
+
+	private save() {
+		if (this.keep !== undefined && this.own !== undefined) {
+			this.keep.write(JSON.stringify({
+				"at": Date.now(),
+				"id": this.id,
+				"seats": this.seats,
+				"code": this.code,
+				"team": this.own.team,
+				"own": this.own.side.state,
+				"others": Object.fromEntries([...this.others].map(([player, { side }]) => [player, side.state]))
+			} satisfies Kept));
 		}
 	}
 
@@ -248,9 +502,20 @@ function playerHere(): string {
 	return sessionStorage.getItem(key);
 }
 
-export function joinMatch(scene, name: string, teams: string[]): Match {
+export function joinMatch(scene, { limits, name, teams }: Pick<MatchOptions, "limits" | "name" | "teams">): Match {
 	const hub = createHub();
-	const match = new Match(scene, hub, name, teams, playerHere());
+	const player = playerHere();
+	const match = new Match(scene, {
+		"hub": hub,
+		"keep": {
+			"read": () => sessionStorage.getItem(`${name} ${player}`),
+			"write": (text) => { sessionStorage.setItem(`${name} ${player}`, text); }
+		},
+		"limits": limits,
+		"name": name,
+		"player": player,
+		"teams": teams
+	});
 	const here = new URL(location.href);
 
 	match.code = here.searchParams.get("match") ?? undefined;

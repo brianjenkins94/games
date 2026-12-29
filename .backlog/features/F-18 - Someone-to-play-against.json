@@ -1,0 +1,9 @@
+{
+  "title": "Someone to play against",
+  "why": "The computer plays a side: it gathers, builds, trains and attacks, so one person has a game. Pre-cut's bot gave random orders, to test with.",
+  "parent": "F-4",
+  "needs": [
+    "F-8",
+    "F-12"
+  ]
+}

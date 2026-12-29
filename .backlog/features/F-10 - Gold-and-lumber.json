@@ -1,0 +1,8 @@
+{
+  "title": "Gold and lumber",
+  "why": "Workers fetch gold from a mine and lumber from trees and bring them back, and what a side has is on the screen. Trees that are cut open a way through. Pre-cut war2 never had it: everything was free.",
+  "parent": "F-4",
+  "needs": [
+    "F-9"
+  ]
+}

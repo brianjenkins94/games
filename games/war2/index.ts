@@ -4,19 +4,23 @@ import { joinMatch } from "../../util/match";
 import { createScene } from "../../util/phaser/scene";
 import * as game from "./game";
 
-const PUBLISHED = "https://brianjenkins94.github.io/games/rts/";
+const PUBLISHED = "https://brianjenkins94.github.io/games/war2/";
 
 const status = document.querySelector<HTMLElement>("#status");
 const invitation = document.querySelector<HTMLInputElement>("#invitation");
 
-function showStatus({ code, full, team }: Match) {
+function showStatus({ code, fault, full, team }: Match) {
 	status.textContent = team === undefined
 		? full
-			? "Watching: both teams are taken"
+			? "Both teams are taken"
 			: "Joining…"
 		: `You're ${team}${full
 			? ""
 			: ", and nobody else is here yet"}`;
+
+	if (fault !== undefined) {
+		status.textContent = `Someone's cheating: ${fault}`;
+	}
 
 	invitation.hidden = code === undefined;
 
@@ -30,6 +34,8 @@ new Phaser.Game({
 	"type": Phaser.AUTO,
 	"parent": "game-container",
 	"physics": { "default": "arcade" },
+	// (or a frame is counted as a 60th of a second at most while another window has the focus, however long it took)
+	"fps": { "smoothStep": false },
 	"scale": {
 		"mode": Phaser.Scale.FIT,
 		"autoCenter": Phaser.Scale.CENTER_BOTH
@@ -39,7 +45,7 @@ new Phaser.Game({
 		"create": function(scene) {
 			game.create(scene);
 
-			const match = joinMatch(scene, game.name, game.teams);
+			const match = joinMatch(scene, game);
 
 			setInterval(showStatus, 250, match);
 			document.querySelector("#invite").addEventListener("click", function() {

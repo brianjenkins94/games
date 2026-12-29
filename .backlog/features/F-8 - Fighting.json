@@ -1,0 +1,8 @@
+{
+  "title": "Fighting",
+  "why": "Units attack what's near, or what they're sent at, lose health and die, and a side with nothing left has lost. Pre-cut war2 never had any of it. It works on the open field there is now, so it needs no pathing first, and each side has its own units' health, so a hit is told to the one it's on, sealed and checked as a move is (F-3). A thing's health is the first data of its own a rule keeps, so how a rule says it is decided here (the editor's F-268, data), and a match has to tell everyone a thing is gone, which it doesn't yet (F-3).",
+  "parent": "F-4",
+  "needs": [
+    "F-3"
+  ]
+}

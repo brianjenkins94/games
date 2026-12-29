@@ -1,0 +1,8 @@
+{
+  "title": "The panel",
+  "why": "What's chosen is shown with its health, and its commands are buttons with keys: move, stop, attack, build, train. Pre-cut had all of it, as nine buttons filled in from the game's data (games/war2/src/ui there).",
+  "parent": "F-4",
+  "needs": [
+    "F-8"
+  ]
+}

@@ -1,4 +1,5 @@
 import Phaser from "phaser";
+import { Pieces, showPieces } from "./pieces";
 
 function eachCell(source: (number | undefined)[][], callback: (gid: number, column: number, row: number) => void) {
 	for (const [row, cells] of source.entries()) {
@@ -155,6 +156,14 @@ export class Tilemap {
 		return this.layers.at(-1) as Layer;
 	}
 
+	// For a map too big to have a tile for every place in it (Phaser makes an object of each).
+	addPieces(name: string, gidAt: (column: number, row: number) => number) {
+		this.layers.push(new Pieces(name, this, gidAt));
+		this.nextlayerid += 1;
+
+		return this.layers.at(-1) as Pieces;
+	}
+
 	addObjectLayer(name: string) {
 		this.layers.push(new ObjectLayer(name, this));
 		this.nextlayerid += 1;
@@ -192,6 +201,12 @@ export function load(
 		for (const layer of tilemapData.layers) {
 			if (layer.type === "tilelayer") {
 				map.createLayer(layer.name, map.tilesets).setName(layer.name);
+
+				continue;
+			}
+
+			if (layer instanceof Pieces) {
+				showPieces(scene, map, layer);
 
 				continue;
 			}
