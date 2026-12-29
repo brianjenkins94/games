@@ -1,0 +1,10 @@
+{
+  "title": "How a match begins",
+  "why": "Each side starts at its own place on the map with a finished hall and two workers, far from the other. Pre-cut's map said where each of up to eight could start, and its sides took turns being human and orc. Now two rows of four stand 15 tiles apart in the middle of the map.",
+  "parent": "F-4",
+  "needs": [
+    "F-11",
+    "F-12",
+    "F-19"
+  ]
+}

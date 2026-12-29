@@ -106,6 +106,20 @@ class ObjectLayer {
 	}
 }
 
+// What a tile says of itself, as Tiled has it.
+export const BLOCKS = [
+	{
+		"id": 0,
+		"properties": [
+			{
+				"name": "blocks",
+				"type": "bool",
+				"value": true
+			}
+		]
+	}
+];
+
 export class Tilemap {
 	compressionlevel = -1;
 	height: number;
@@ -162,6 +176,10 @@ export class Tilemap {
 		this.nextlayerid += 1;
 
 		return this.layers.at(-1) as Pieces;
+	}
+
+	blocks(column: number, row: number): boolean {
+		return this.layers.some((layer) => layer instanceof Pieces && this.tilesets.some(({ firstgid, tiles }) => tiles === BLOCKS && firstgid === layer.gidAt(column, row)));
 	}
 
 	addObjectLayer(name: string) {

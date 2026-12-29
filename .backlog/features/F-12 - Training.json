@@ -1,6 +1,6 @@
 {
   "title": "Training",
-  "why": "A building makes units, one at a time from a queue, for what they cost, and sends them where it's told. Pre-cut had the queue and where they're sent, without the cost.",
+  "why": "A building makes units, one at a time from a queue that can be cut short, each taking its kind's time, and it comes out on the nearest free tile and goes where the building sends them. When there's no room it waits. Pre-cut had all of that, and no cost, which comes with F-10. A unit made in a match is new: now each is known by its place in the level, so the others have to be told of one as it's first seen, with when and where it was made, held to how long its kind takes. Pre-cut held a queue to 16 and a side to 400 units.",
   "parent": "F-4",
   "needs": [
     "F-11"

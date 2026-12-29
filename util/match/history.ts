@@ -1,3 +1,4 @@
+import type { Ground } from "./ground";
 import type { Body, Move, Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
 import { digest } from "./sight";
@@ -12,10 +13,8 @@ export interface Key { "from": number; "key": string }
 export interface Told { "moves": Move[]; "keys": Key[] }
 
 export interface Limits {
-	"across": number;
-	"down": number;
-	"tile": number;
-	// (in tiles, and in pixels a tile)
+	"ground": Ground;
+	// (in tiles)
 	"sight": number;
 	// (in pixels a second)
 	"speed": number;
@@ -54,7 +53,7 @@ export async function addSeal(seals: string, next: string): Promise<string> {
 }
 
 // What's wrong with what's told of a unit from when it was known up to `check`, or how it is by then.
-export async function follow({ body, seals, "check": known }: Known, told: Told, check: number, limits: Limits, onCheck?: (check: number, place: Place) => string | undefined): Promise<{ "body"?: Body; "fault"?: string }> {
+export async function follow({ body, seals, "check": known }: Known, told: Told, check: number, { ground, speed: fastest }: Limits, onCheck?: (check: number, place: Place) => string | undefined): Promise<{ "body"?: Body; "fault"?: string }> {
 	let last = known * CHECK;
 	let expected = "";
 
@@ -63,12 +62,12 @@ export async function follow({ body, seals, "check": known }: Known, told: Told,
 			return { "fault": "its moves are out of order" };
 		}
 
-		if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x > limits.across * limits.tile * FP || y > limits.down * limits.tile * FP) {
+		if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || x < 0 || y < 0 || x > ground.across * ground.tile * FP || y > ground.down * ground.tile * FP) {
 			return { "fault": "it was sent off the field" };
 		}
 
-		if (!(speed > 0 && speed <= limits.speed)) {
-			return { "fault": `it went at ${String(speed)}, and ${String(limits.speed)} is as fast as one goes` };
+		if (!(speed > 0 && speed <= fastest)) {
+			return { "fault": `it went at ${String(speed)}, and ${String(fastest)} is as fast as one goes` };
 		}
 
 		last = at;
@@ -84,6 +83,10 @@ export async function follow({ body, seals, "check": known }: Known, told: Told,
 
 	let fault: string | undefined;
 	const now = run(body, told.moves, known * CHECK, check * CHECK, function(tick, place) {
+		if (!ground.canStand(place)) {
+			fault ??= "it went where nothing can stand";
+		}
+
 		if (tick % CHECK === 0) {
 			fault ??= onCheck?.(tick / CHECK, place);
 		}
@@ -97,17 +100,22 @@ export async function follow({ body, seals, "check": known }: Known, told: Told,
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 
+	const { groundOf } = await import("./ground");
+
 	const limits = {
-		"across": 20,
-		"down": 11,
-		"tile": 64,
+		"ground": groundOf([
+			"......",
+			"...#..",
+			"......"
+		]),
 		"sight": 4,
 		"speed": 120
 	};
+	const start = { "x": 32 * FP, "y": 32 * FP };
 	const move = (at: number, x: number, y: number, speed = 120): Move => ({
 		"at": at,
-		"x": x * FP,
-		"y": y * FP,
+		"x": start.x + x * FP,
+		"y": start.y + y * FP,
 		"speed": speed
 	});
 
@@ -120,7 +128,7 @@ if (isEntry(import.meta)) {
 
 		return {
 			"check": 0,
-			"body": { "x": 0, "y": 0 },
+			"body": start,
 			"seals": seals
 		};
 	}
@@ -145,7 +153,7 @@ if (isEntry(import.meta)) {
 	const known = await sealed(honest, 4);
 
 	assert.deepEqual(await follow(known, honest, 4, limits), {
-		"body": run({ "x": 0, "y": 0 }, honest.moves, 0, 20)
+		"body": run(start, honest.moves, 0, 20)
 	});
 
 	// another way to the same place, a move left out, and one it says it made earlier
@@ -173,4 +181,16 @@ if (isEntry(import.meta)) {
 	};
 
 	assert.match((await follow(await sealed(fast, 4), fast, 4, limits)).fault, /as fast as one goes/);
+
+	// nor through what blocks, where it would have gone around
+	const through = {
+		"moves": [
+			move(1, 0, 64),
+			move(12, 320, 64)
+		],
+		"keys": keys
+	};
+
+	assert.equal((await follow(await sealed(through, 6), through, 6, limits)).fault, undefined);
+	assert.match((await follow(await sealed(through, 12), through, 12, limits)).fault, /nothing can stand/);
 }

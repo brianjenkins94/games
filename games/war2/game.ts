@@ -1,5 +1,6 @@
 import { isEntry } from "@brianjenkins94/util/env";
 import { keepMoving } from "../../util/match";
+import { Ground } from "../../util/match/ground";
 import { load } from "../../util/phaser/Tilemap";
 import { field } from "./levels/field";
 import { dragged, followPointer, lookAtUnits, moveView, SIGHT, SPEED } from "./rules";
@@ -10,9 +11,7 @@ export const teams = ["blue", "red"];
 
 // What a player's units are held to by the others'.
 export const limits = {
-	"across": field.width,
-	"down": field.height,
-	"tile": field.tilewidth,
+	"ground": new Ground(field, (column, row) => field.blocks(column, row)),
 	"sight": SIGHT,
 	"speed": SPEED
 };
@@ -154,6 +153,7 @@ if (isEntry(import.meta)) {
 	const [post] = places(second, "red");
 	const aside = [scout[0] + 7, scout[1] - 53];
 	const near = [post[0] - 150, post[1] + 11];
+	const behind = [scout[0] - 64, scout[1] + 17 * 64];
 
 	// a unit goes somewhere out of sight: no rule of the other's finds it, and nothing that crosses says where it is
 	tap(first, scout);
@@ -166,6 +166,13 @@ if (isEntry(import.meta)) {
 		places(first, "red")
 	], [[], []]);
 	assert.equal(told(aside) || told(scout), false);
+
+	// it goes around the trees that are in its way, which the other is to believe
+	const [from, to] = [aside, behind].map(([x, y]) => ({ "x": x * FP, "y": y * FP }));
+
+	assert.equal(limits.ground.canGo(from, to), false);
+	tap(first, behind);
+	await there(first, "blue", behind);
 
 	// it comes near the other's: both see it, where it is, and what it did before is told with it
 	tap(first, near);

@@ -1,9 +1,9 @@
 {
   "title": "Buildings",
-  "why": "A worker puts up a building where there's room, over time, for what it costs. It blocks the way, can be destroyed, and farms say how many units a side can feed. Pre-cut had the placing, its ghost under the pointer and the building time, without the cost.",
+  "why": "A building is put where there's room and nothing is in the way, shown under the pointer first, green or red, and goes up over time. It blocks the way, as an octagon a quarter tile in from its ground with its corners cut as much, so units round it closely (F-24), and those on its ground step off. Pre-cut had all of that, with no cost and no worker: it was placed and went up by itself. A worker putting it up, its cost and farms that say how many units a side can feed come with F-10. Each side's buildings are its own to know, so one is told, sealed and checked as a unit is (F-3): when it was begun, and that its ground was free as far as the other can tell. A unit's way was found by its own page, so one going through where the other has a building it hasn't seen has to be settled as they meet.",
   "parent": "F-4",
   "needs": [
     "F-9",
-    "F-10"
+    "F-22"
   ]
 }

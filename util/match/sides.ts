@@ -4,6 +4,7 @@ import { isEntry } from "@brianjenkins94/util/env";
 import { addSeal, CHECK, follow, keyFor, makeKey, seal } from "./history";
 import { makeSecret, multiply, pointOf } from "./sight";
 import { distance, FP, run, TICK } from "./simulation";
+import { Ways } from "./way";
 
 const LOOK_AGAIN = 2000;
 // How many checks one message seals, for one who joins a match long begun.
@@ -21,32 +22,26 @@ export interface Seen { "check": number; "asked": string[]; "lit": string[] }
 
 export interface Shown { "check": number; "units": { "unit": number; "moves": Move[]; "keys": Key[] }[] }
 
-// Every move and key from the start, as any of it may have to be shown.
-interface Own { "body": Body; "before": Place; "checked": Place; "moves": Move[]; "keys": Key[] }
+// Every move and key from the start, as any of it may have to be shown. Its way is what's left of where it was sent, and
+// each part of it is a move once it's begun.
+interface Own { "body": Body; "before": Place; "checked": Place; "moves": Move[]; "keys": Key[]; "way": Place[]; "speed": number }
 
 export interface OwnState { "tick": number; "units": Own[] }
 
 export interface OtherState { "heardAt": number; "latest": number; "ahead": number; "have": number; "units": Known[] }
 
-function tileOf({ x, y }: Place, { tile }: Limits) {
-	return [
-		Math.floor(x / (tile * FP)),
-		Math.floor(y / (tile * FP))
-	];
-}
+function inSight(eye: Place, place: Place, { ground, sight }: Limits): boolean {
+	const [eyeColumn, eyeRow] = ground.tileAt(eye);
+	const [column, row] = ground.tileAt(place);
 
-function inSight(eye: Place, place: Place, limits: Limits): boolean {
-	const [eyeColumn, eyeRow] = tileOf(eye, limits);
-	const [column, row] = tileOf(place, limits);
-
-	return distance(eyeColumn - column, eyeRow - row) <= limits.sight;
+	return distance(eyeColumn - column, eyeRow - row) <= sight;
 }
 
 function tilesSeen(eyes: Place[], limits: Limits): string[] {
 	const seen = new Set<string>();
 
 	for (const eye of eyes) {
-		const [column, row] = tileOf(eye, limits);
+		const [column, row] = limits.ground.tileAt(eye);
 
 		for (let dx = -limits.sight; dx <= limits.sight; dx += 1) {
 			for (let dy = -limits.sight; dy <= limits.sight; dy += 1) {
@@ -67,12 +62,14 @@ export class OwnSide {
 	private readonly asking = new Map<string, { "check": number; "known": number[]; "secret": CryptoKey }>();
 	private readonly limits: Limits;
 	private readonly units: Own[];
+	private readonly ways: Ways;
 	private over = 0;
 	private sealedTo = 0;
 	private tick = 0;
 
 	constructor(starts: Place[], limits: Limits, state?: OwnState) {
 		this.limits = limits;
+		this.ways = new Ways(limits.ground);
 		this.tick = state?.tick ?? 0;
 		this.units = state?.units ?? starts.map((start) => ({
 			"body": start,
@@ -84,7 +81,9 @@ export class OwnSide {
 					"from": 1,
 					"key": makeKey()
 				}
-			]
+			],
+			"way": [],
+			"speed": 0
 		}));
 		this.sealedTo = this.latest;
 	}
@@ -110,6 +109,15 @@ export class OwnSide {
 
 			for (const unit of this.units) {
 				unit.before = unit.body;
+
+				if (unit.body.move === undefined && unit.way.length > 0) {
+					unit.moves.push({
+						"at": this.tick,
+						...unit.way.shift(),
+						"speed": unit.speed
+					});
+				}
+
 				unit.body = run(unit.body, unit.moves.slice(-1).filter(({ at }) => at === this.tick), this.tick - 1, this.tick);
 
 				if (this.tick % CHECK === 0) {
@@ -119,20 +127,14 @@ export class OwnSide {
 		}
 	}
 
-	send(unit: number, { x, y }: Place, speed: number) {
-		const { moves } = this.units[unit];
-		const at = this.tick + 1;
+	send(unit: number, place: Place, speed: number) {
+		const sent = this.units[unit];
+		const { x, y } = sent.body;
 
-		if (moves.at(-1)?.at === at) {
-			moves.pop();
-		}
-
-		moves.push({
-			"at": at,
-			"x": x,
-			"y": y,
-			"speed": speed
-		});
+		// (it stops what it was doing, to begin on the way at the next tick)
+		sent.body = { "x": x, "y": y };
+		sent.speed = speed;
+		sent.way = this.ways.find(sent.body, place);
 	}
 
 	places(): Place[] {
@@ -148,7 +150,7 @@ export class OwnSide {
 		const { latest } = this;
 		const last = Math.min(latest, have + AT_ONCE);
 		// (before anything's waited for, as they go on moving)
-		const tiles = this.units.map(({ checked }) => tileOf(checked, this.limits).join(" "));
+		const tiles = this.units.map(({ checked }) => this.limits.ground.tileAt(checked).join(" "));
 		const seals: string[][] = [];
 
 		this.sealedTo = Math.max(this.sealedTo, last);
@@ -395,14 +397,14 @@ export class OtherSide {
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 
+	const { Ground } = await import("./ground");
+
 	const limits = {
-		"across": 1000,
-		"down": 1000,
-		"tile": 64,
+		"ground": new Ground({ "height": 1000, "tilewidth": 64, "width": 1000 }, () => false),
 		"sight": 4,
 		"speed": 120
 	};
-	const at = (column: number, row: number): Place => ({ "x": column * 64 * FP, "y": row * 64 * FP });
+	const at = (column: number, row: number): Place => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP });
 	const starts = [
 		at(1, 1),
 		at(900, 900)

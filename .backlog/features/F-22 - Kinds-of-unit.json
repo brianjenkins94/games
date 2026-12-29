@@ -1,0 +1,8 @@
+{
+  "title": "Kinds of unit",
+  "why": "What a unit is comes from a table: how fast it goes, how far it sees, how big it is (its shape, F-24), how long it takes to make and what makes it, so a rule says `footman` and not 120. Now every unit goes at one speed and sees 4 tiles, by two numbers in rules.ts. In pre-cut's table (games/war2/src/data there) a sea or air unit was two tiles wide and a building's sight and size were in it too, though everyone went at one speed and the rest was waiting for its pathing to be done. A unit is held to its kind's speed and sight by whoever checks it, so its kind is told with it (F-3).",
+  "parent": "F-4",
+  "needs": [
+    "F-9"
+  ]
+}

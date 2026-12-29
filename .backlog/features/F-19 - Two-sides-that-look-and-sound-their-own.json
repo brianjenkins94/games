@@ -1,8 +1,8 @@
 {
   "title": "Two sides that look and sound their own",
-  "why": "Two peoples with their own units and buildings, walking, fighting and dying, and heard. Drawn and recorded here (F-4). Now each unit is one still picture in two colors.",
+  "why": "Two peoples with their own units and buildings. A unit faces the way it goes, one of eight, and walks as it does, and a building is seen going up. Pre-cut had that, from Warcraft 2's own pictures, so here they're drawn (F-4): five ways for each unit, as the other three are mirrored. Fighting, dying (F-8) and being heard it never had. Now each unit is one still picture in two colors.",
   "parent": "F-4",
   "needs": [
-    "F-8"
+    "F-22"
   ]
 }

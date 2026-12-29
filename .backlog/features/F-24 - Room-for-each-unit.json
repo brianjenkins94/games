@@ -1,0 +1,9 @@
+{
+  "title": "Room for each unit",
+  "why": "No two units stand in one place. One going somewhere goes around those standing still, passes through its own side's that are going too, and waits its turn behind them where it's narrow. One that ends up on another steps off. Pre-cut's had most of its work here (games/war2/src/sim/movement.ts, localPath.ts and collide.ts there), and is StarCraft's way of moving over Warcraft 2's grid: a unit goes at any angle and slides past others, and comes to rest on a grid of quarter tiles, so a group stands in rows and never on each other. Everything that collides is one shape, a box with its corners cut off, which is an octagon, given by half its width, half its height and how far its corners reach. Cut all the way it's a diamond, as a unit and a wall are, so a unit fits between two that stand corner to corner. Two touch by their sums, three comparisons of whole numbers. Each unit is taken 2 pixels smaller against another, or that gap is a line nothing lands on. The flow field knows only ground and buildings, so within 6 tiles of its place, or with someone parked in its way, a unit went by A* instead, in cells of a quarter tile, where F-9's search up close goes by whole tiles and knows only the ground. It had steps that slide along what they touch, and giving up after 36 ticks with nothing gained. Here units go through each other and rest wherever they're sent, and ground.ts has the diamond alone, a tile wide for everything, which is to become that shape. The way around is more moves in a unit's history (F-9), and whoever checks it can say only that two units it saw at once stood in one place.",
+  "parent": "F-4",
+  "needs": [
+    "F-9",
+    "F-23"
+  ]
+}

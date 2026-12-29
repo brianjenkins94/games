@@ -1,0 +1,8 @@
+{
+  "title": "Orders",
+  "why": "Units do as they're told as a group: stop, go here and then there (with shift), and go together. Sent somewhere near, or from close together, they keep the shape they're in. Sent from all over, or to the same place again, they close up into a block. It goes as a block: each reads the flow field the group shares (F-9) from its own place in it, and where that doesn't fit, as through a gap, they go one after another. Now they share the field, and each takes the shortest way from where it is. No two are sent to one tile, and one whose place is taken or blocked gets the nearest that's free, the farthest to go choosing first. Pre-cut had all of it (games/war2/src/sim/orders.ts there), and up to 32 orders waiting for each unit. Here a group is always sent in a block 56 pixels apart, and where that falls on trees two can end up in one place. Pre-cut ordered with the right button, and a tap that chooses is a tap that sends here, as a finger has no other.",
+  "parent": "F-4",
+  "needs": [
+    "F-9"
+  ]
+}

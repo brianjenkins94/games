@@ -3,7 +3,7 @@ import type { Tilemap } from "./Tilemap";
 import { isEntry } from "@brianjenkins94/util/env";
 
 // Tiles to a side, as Tiled has them in a map with no edges.
-const PIECE = 16;
+export const PIECE = 16;
 // How many pieces past the view are ready before it gets there.
 const PAST = 1;
 
@@ -21,6 +21,10 @@ export class Pieces {
 		this.name = name;
 		this.#gidAt = gidAt;
 		this.#tilemap = tilemap;
+	}
+
+	gidAt(column: number, row: number): number {
+		return this.piece(Math.floor(column / PIECE), Math.floor(row / PIECE))[row % PIECE * PIECE + column % PIECE];
 	}
 
 	piece(across: number, down: number): Uint16Array {

@@ -1,6 +1,6 @@
 {
   "title": "Someone to play against",
-  "why": "The computer plays a side: it gathers, builds, trains and attacks, so one person has a game. Pre-cut's bot gave random orders, to test with.",
+  "why": "The computer plays a side: it gathers, builds, trains and attacks, so one person has a game. Pre-cut's bot sent a unit somewhere now and then, to keep a test busy, and it knew only what its own side did, which is to stay so.",
   "parent": "F-4",
   "needs": [
     "F-8",

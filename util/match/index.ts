@@ -341,7 +341,7 @@ export class Match {
 		}
 
 		if (unit !== -1) {
-			const { across, down, tile } = this.limits;
+			const { across, down, tile } = this.limits.ground;
 
 			this.own.side.send(unit, {
 				"x": Math.round(Math.min(Math.max(x, 0), across * tile) * FP),
