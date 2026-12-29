@@ -1,0 +1,32 @@
+{
+  "name": "cd",
+  "on": {
+    "workflow_dispatch": null,
+    "workflow_run": {
+      "workflows": ["ci"],
+      "types": ["completed"],
+      "branches": ["main"]
+    }
+  },
+  "concurrency": {
+    "group": "${{ github.workflow }}-${{ github.ref }}"
+  },
+  # At least what lib's deploy workflow asks for, or GitHub refuses to start it.
+  "permissions": {
+    "contents": "write",
+    "pages": "write",
+    "id-token": "write"
+  },
+  "jobs": {
+    "cd": {
+      # Not a pull request's: one from a fork's own main passes the branch filter above, with the fork's code.
+      "if": "${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request') }}",
+      # Each game and package builds into docs/<name>/, which is served at /games/<name>/.
+      "uses": "brianjenkins94/lib/.github/workflows/deploy.yml@main",
+      "with": {
+        "run": "pnpm run build",
+        "workspace-packages": "games/*,packages/*"
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ import { inlineTests } from "@brianjenkins94/util/vite/plugins/inlineTests";
 import { build, mergeConfig } from "vite";
 import manifest from "./package.json" with { "type": "json" };
 
-export const OUT = path.join(import.meta.dirname, "dist");
+export const OUT = path.join(import.meta.dirname, "../../docs/cards");
 
 export async function buildExtension(more: InlineConfig = {}) {
 	return build(mergeConfig(mergeConfig(defaults, {

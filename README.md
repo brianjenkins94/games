@@ -22,6 +22,9 @@ npm run build
 npm test
 ```
 
+A push to `main` that passes CI publishes each at `https://brianjenkins94.github.io/games/<name>/`. The editor takes the
+cards from there: `?extension=https://brianjenkins94.github.io/games/cards` (F-7).
+
 `npm run lint` checks the code, and `npx backlog check` the records.
 
 `pre-cut` is read beside this repository, as `../games-reference`:
