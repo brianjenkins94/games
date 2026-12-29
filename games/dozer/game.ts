@@ -35,8 +35,7 @@ export function update(scene) {
 
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
-	const { "default": Phaser } = await import("phaser");
-	const { createScene } = await import("../../util/phaser/scene");
+	const { play } = await import("../../util/phaser/headless");
 	const { Tilemap } = await import("../../util/phaser/Tilemap");
 
 	const names = { "@": "player", "$": "boulder", ".": "target" };
@@ -46,42 +45,34 @@ if (isEntry(import.meta)) {
 		const level = new Tilemap(corridor.length, 1, 64, 64);
 		const said = [];
 
-		for (const tile of ["ground", ...Object.values(names)]) {
+		for (const tile of [
+			"ground",
+			...Object.values(names)
+		]) {
 			level.addTileset(tile, tile + ".svg");
 		}
 
-		level.addLayer("floor").bitblt(0, 0, [corridor.split("").map((character) => (character === "#" ? undefined : 1))]);
-		level.addObjectLayer("objects").bitblt(0, 0, [corridor.split("").map(function(character) {
-			const index = Object.keys(names).indexOf(character);
-
-			return index === -1
+		level.addLayer("floor").bitblt(0, 0, [
+			corridor.split("").map((character) => (character === "#"
 				? undefined
-				: index + 2;
-		})]);
+				: 1))
+		]);
+		level.addObjectLayer("objects").bitblt(0, 0, [
+			corridor.split("").map(function(character) {
+				const index = Object.keys(names).indexOf(character);
+
+				return index === -1
+					? undefined
+					: index + 2;
+			})
+		]);
 
 		globalThis.alert = (words) => said.push(words);
 
-		const { game, scene } = await new Promise<any>(function(resolve) {
-			const game = new Phaser.Game({
-				"type": Phaser.HEADLESS,
-				"audio": { "noAudio": true },
-				"banner": false,
-				"loader": { "imageLoadType": "HTMLImageElement" },
-				"physics": { "default": "arcade" },
-				"scene": createScene({
-					"name": "corridor",
-					"preload": (scene) => load(scene, "corridor", level),
-					"create": (scene) => resolve({ "game": game, "scene": scene }),
-					"update": update
-				})
-			});
-
-			setTimeout(function step() {
-				if (!game.scene.isActive("corridor")) {
-					game.headlessStep(0, 16);
-					setTimeout(step);
-				}
-			});
+		const { game, scene } = await play({
+			"name": "corridor",
+			"preload": (scene) => { load(scene, "corridor", level); },
+			"update": update
 		});
 
 		for (const key of keys) {
@@ -92,7 +83,10 @@ if (isEntry(import.meta)) {
 		}
 
 		return {
-			"places": [...scene.query("player"), ...scene.query("boulder")].map((thing) => (thing.x - 32) / 64),
+			"places": [
+				...scene.query("player"),
+				...scene.query("boulder")
+			].map((thing) => (thing.x - 32) / 64),
 			"said": said
 		};
 	}
@@ -107,7 +101,10 @@ if (isEntry(import.meta)) {
 
 	// won once every boulder is on a target, and not before, and then nothing moves
 	assert.deepEqual((await played("#@$ .$.#", ["right"])).said, []);
-	assert.deepEqual(await played("#@$ . #", ["right", "right", "right"]), { "places": [3, 4], "said": ["You Win!"] });
+	assert.deepEqual(await played("#@$ . #", ["right", "right", "right"]), {
+		"places": [3, 4],
+		"said": ["You Win!"]
+	});
 
 	process.exit();
 }

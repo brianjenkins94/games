@@ -1,0 +1,30 @@
+{
+  "name": "rts",
+  "description": "Two teams, one field, each played from its own window.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsx ../../util/vite/build.ts",
+    "dev": "util-dev",
+    "test": "silo test --inline --run \"node --import tsx --import ../../util/phaser/headless.ts\""
+  },
+  "dependencies": {
+    "@brianjenkins94/hub": "https://brianjenkins94.github.io/editor/packages/hub@latest.tgz",
+    "@brianjenkins94/observability": "https://brianjenkins94.github.io/editor/packages/observability@latest.tgz",
+    "@brianjenkins94/util": "https://brianjenkins94.github.io/lib/util@latest.tgz",
+    "bitecs": "latest",
+    "peerjs": "latest",
+    "phaser": "latest"
+  },
+  "devDependencies": {
+    "@brianjenkins94/backlog": "https://brianjenkins94.github.io/editor/packages/backlog@latest.tgz",
+    "@brianjenkins94/silo": "https://brianjenkins94.github.io/editor/packages/silo@latest.tgz",
+    "cmd-ts": "latest",
+    "tsx": "latest",
+    "vite": "latest"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

@@ -1,7 +1,32 @@
 {
   "title": "Players on one simulation",
-  "why": "Players on different machines share one match: a referee holds the only true world, and each client is sent what its team can see and predicts its own moves. At pre-cut it was games/netsim. What it proved: a world's state all on one object, so a referee and its clients run in one process; integers only, so a replay gives the same world; one list of fields for snapshot, restore and hash, so none is left out of one; commands checked as untrusted; and a delta applied only on the update it was made against. It stood on hub's WebRTC transports and simulated network, which hub no longer has (the editor's F-7).",
+  "why": "Players in different windows share one match, and a rule is written as it is for one player: `moveTo(unit, x, y, speed)` goes to whoever hosts, whose things are the true ones, and everyone is told where they are 20 times a second and moves them on between (util/phaser/things.ts). The match is played over WebRTC wherever the players are, so what's debugged with two in one editor is what's played between two browsers. Each instance has a hub of its own, linked to its host's by the match's three subjects, here, order and state, under `app.<game>.`, and nothing else, as what's past a link is a stranger's. The pages of one browser, in an editor's previews, in windows or in tabs, introduce themselves (hub's joinLobby, the editor's F-7): one hosts, and as soon as its page goes the next does, from the last state it was told, so a save that reloads the pages loses nothing. A match with a code reaches other browsers: whoever takes its name with PeerJS's broker hosts, and the rest link to it. The code is in the page's address, so a reload comes back to it. An editor carries none of the match, and watches: each instance joins its editor's hub (the editor's F-140), which logs who hosts, who plays and what's ordered, and logs and measures each connection (observability's watchPeerConnection, its F-38), so one that never connects, drops or lags says so. One that fails is closed, so a player whose host crashed in another browser hosts in its place, about 20 s later, once the browser gives the connection up. Orders are checked by the host: a player moves its own team's things. An editor asks before a preview opens a peer connection, and before it opens the broker's socket (its F-65).",
+  "owns": [
+    "npm:@brianjenkins94/hub",
+    "npm:@brianjenkins94/observability",
+    "npm:peerjs",
+    "util/match/"
+  ],
   "needs": [
-    "F-1"
-  ]
+    "F-6"
+  ],
+  "questions": [
+    {
+      "id": "who",
+      "text": "The host believes the name a player gives itself, and everyone in the match hears each name, so a player could order another's units. At pre-cut a seat was held by a token only its player was told. It matters once people play with those they don't know."
+    },
+    {
+      "id": "unseen",
+      "text": "Everyone is told where everything is, so a game can't hide what a team shouldn't see. At pre-cut each client was sent only what its team could see. It's due when a game has fog."
+    },
+    {
+      "id": "broker",
+      "text": "Browsers meet through PeerJS's own broker, which is free, shared and promises nothing. The editor's API could introduce them instead."
+    },
+    {
+      "id": "slow",
+      "text": "Two pages in one browser are about 1 ms apart, so how a match plays on a slow or uneven connection isn't seen there. Hub had a stand-in network that delayed what crossed a link (packages/hub/src/network.ts, until the editor's a8e52de3). It's due when a match feels wrong between real players."
+    }
+  ],
+  "untested": "The real-time strategy game's test plays a match through it: two instances with their hubs linked, each moving its own, and the host going (F-4). Pages meeting in one browser is hub's test. What needs two browsers and PeerJS's broker (online.ts) isn't tested."
 }

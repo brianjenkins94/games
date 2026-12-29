@@ -1,10 +1,14 @@
+import type { GameModule } from "./scene";
+
 // Imported before a game's tests, so Phaser loads in Node, where it plays without drawing.
 const nothing = () => undefined;
 
 const pen = new Proxy({}, {
 	"get": function(_, property) {
 		if (property === "getImageData") {
-			return () => ({ "data": [0, 0, 0, 0] });
+			return () => ({
+				"data": [0, 0, 0, 0]
+			});
 		}
 
 		return nothing;
@@ -17,7 +21,12 @@ function element() {
 		"addEventListener": nothing,
 		"appendChild": nothing,
 		"canPlayType": () => "",
-		"getBoundingClientRect": () => ({ "left": 0, "top": 0, "width": 1, "height": 1 }),
+		"getBoundingClientRect": () => ({
+			"left": 0,
+			"top": 0,
+			"width": 1,
+			"height": 1
+		}),
 		"getContext": () => pen,
 		"height": 1,
 		"removeEventListener": nothing,
@@ -64,3 +73,33 @@ Object.assign(globalThis, {
 	"screen": { "height": 1, "width": 1 },
 	"window": globalThis
 });
+
+// A game's scene, once it's made. (Phaser is imported here, as it looks for a browser as it loads)
+export async function play(module: GameModule): Promise<{ "game": any; "scene": any }> {
+	const { "default": Phaser } = await import("phaser");
+	const { createScene } = await import("./scene");
+
+	return new Promise(function(resolve) {
+		const game = new Phaser.Game({
+			"type": Phaser.HEADLESS,
+			"audio": { "noAudio": true },
+			"banner": false,
+			"loader": { "imageLoadType": "HTMLImageElement" },
+			"physics": { "default": "arcade" },
+			"scene": createScene({
+				...module,
+				"create": function(scene) {
+					module.create?.(scene);
+					resolve({ "game": game, "scene": scene });
+				}
+			})
+		});
+
+		setTimeout(function step() {
+			if (!game.scene.isActive(module.name)) {
+				game.headlessStep(0, 16);
+				setTimeout(step);
+			}
+		});
+	});
+}
