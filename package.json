@@ -15,11 +15,14 @@
   },
   "devDependencies": {
     "@brianjenkins94/backlog": "https://brianjenkins94.github.io/editor/packages/backlog@latest.tgz",
+    "@brianjenkins94/hub": "https://brianjenkins94.github.io/editor/packages/hub@latest.tgz",
+    "@brianjenkins94/observability": "https://brianjenkins94.github.io/editor/packages/observability@latest.tgz",
     "@brianjenkins94/util": "https://brianjenkins94.github.io/lib/util@latest.tgz",
     "@tsconfig/node-lts": "latest",
     "@types/node": "latest",
     "bitecs": "latest",
     "buffer": "latest",
+    "peerjs": "latest",
     "phaser": "latest",
     "tsx": "latest",
     "typescript": "^6"
