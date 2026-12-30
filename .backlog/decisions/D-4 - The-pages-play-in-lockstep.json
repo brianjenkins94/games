@@ -4,8 +4,8 @@
     "F-3",
     "F-24"
   ],
-  "context": "Each page ran its side by its own clock and heard of the other's about a quarter of a second late (D-2). So neither knew where the other's units were as its own took a step, and two of them could walk through each other.",
-  "decision": "It's deterministic lockstep (the user, 2026-12-29): the pages play the same turn, 5 ticks, and neither begins the next until each has been shown what it sees of the other's as the last ended. So where two units could meet, both pages know the same of them, and any rule for the two comes out the same on both without either deciding for the other.",
-  "consequences": "Nothing one side does to another has to be asked or put right after, which fighting (F-8) is to go by too. An order starts with the next turn, up to a quarter of a second on. The match goes as fast as its slowest page and link let it (F-3, pace and slow). A page that plays on without waiting is caught.",
-  "alternatives": "The lockstep Warcraft 2 had, where every page plays everyone's orders: each page would have the whole match (D-2). Going on, and putting units right once the news comes: they'd be seen in one place, and jump."
+  "context": "Each page plays its own side (D-2). By its own clock, it heard of the other's about a quarter of a second late. So neither knew where the other's units were as its own took a step, and two of them could walk through each other.",
+  "decision": "It's deterministic lockstep (the user, 2026-12-29): the pages play the same turn, 5 ticks, and neither begins the next until the referee has shown it what it sees of the other's as the last ended. So where two units could meet, both pages know the same of them, and any rule for the two comes out the same on both without either deciding for the other.",
+  "consequences": "Nothing one side does to another has to be put right after, which fighting (F-8) is to go by too. An order starts with the next turn, up to a quarter of a second on. The match goes as fast as its slowest page and link let it (F-3's `slow`). Until every side's orders for a turn are in the referee shows nobody anything, so a page that plays on without waiting gains nothing.",
+  "alternatives": "The lockstep Warcraft 2 had, where every page plays everyone's orders: each page would have the whole match, not only the host's (D-2). Going on, and putting units right once the news comes: they'd be seen in one place, and jump."
 }

@@ -592,3 +592,7 @@ pnpm-workspace.yaml
 
 # GitHub Pages: util-build writes each game to docs/<name>/
 docs/
+
+# Warcraft 2's own art, maps and sounds, which are Blizzard's: war2's scripts/assets.sh brings them to one machine
+games/war2/assets/original/
+games/war2/assets/original.new/

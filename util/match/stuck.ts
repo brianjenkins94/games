@@ -147,8 +147,6 @@ if (isEntry(import.meta)) {
 			"y": body.y
 		},
 		"body": body,
-		"deeds": [],
-		"keys": [],
 		"sent": to,
 		"speed": 120,
 		"way": to === undefined

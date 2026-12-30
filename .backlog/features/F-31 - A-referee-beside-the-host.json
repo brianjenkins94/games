@@ -1,5 +1,27 @@
 {
   "title": "A referee beside the host",
-  "why": "One referee has the whole match, in a worker of its own beside the host's page, and moves to a server as it is if there ever is one (the user, 2026-12-30). So it's reached only by messages, and knows nothing of the page it's beside. Each page still plays its own side, in lockstep (D-4). As a turn ends it tells the referee what its side did, and the referee checks it, tells each side what it sees, and keeps all of it. That's two messages a turn in place of four, with nothing to seal or compare in secret (sight.ts, and the seals in history.ts), which is 165 of the 448 ms a turn takes with 400 a side (F-24's `many`). A cheat is refused as it's done, seen or not, a hit has someone to decide it (F-8), and watching a match, late or after, is asking the referee (F-29, F-30). Until there's a server, whoever hosts can read everything from their own browser, which D-2 was to prevent, so D-2 is decided again with this. A host that leaves takes the referee along, so the next one's starts from what each page kept of its own side.",
-  "parent": "F-3"
+  "why": "One referee has the whole match, and moves to a server as it is if there ever is one (D-2). It's in a worker beside the host's page (worker.ts), so it's reached only by messages, one way from each page (parts.ts), knows nothing of the page it's beside, and goes on at full pace while that page is hidden. For each turn a page tells it what its player ordered (orders.ts): to send units, stop them, build, train or call off, by their numbers. Once it has everyone's it plays the turn for every side, by the same code (sides.ts), and tells each what's in its units' sight and nothing else. How many units the other has isn't told, nor where one was made: each that's made goes by a name that says nothing. What makes no sense isn't an order, and a side is only given its own player's, so nobody orders another's units. As each turn ends a side is written out, and the referee gives everyone a fingerprint of every side (digest.ts), salted with what only that side's page has, or it could be guessed at. A page holds its own side to it. If they ever differ, as they would if two browsers did a sum otherwise, the page asks for its side and goes on from that. In 156 matches of two pages at random, each played with a good link, a bad one and a referee that changes halfway, none ever did. Two units of two sides that come out on one place at once couldn't have known, so the later team's comes a turn after, which is put right the same way. A side that isn't heard from for 5 seconds goes on with what it was told, and its page is given it when it's back. Only the host's page may set the speed, pause or step. A host who leaves takes the referee along. The next one's starts from the last turn but one that its page was told of, as another's may have come one less far, and each page brings its side as that turn ended, with its orders since. One that fits the fingerprint goes on as if nothing had happened: scenes.ts has a match whose referee changes come out the same as one whose doesn't. One that doesn't fit starts over, and everyone's page says so. How long the match has gone on makes no difference. A side has 60 KB to bring with 100 units, and a turn is 0.2 KB one way and 1 to 7 the other.",
+  "parent": "F-3",
+  "owns": [
+    "util/match/digest.ts",
+    "util/match/orders.ts",
+    "util/match/parts.ts",
+    "util/match/player.ts",
+    "util/match/referee.ts",
+    "util/match/worker.ts"
+  ],
+  "questions": [
+    {
+      "id": "cost",
+      "text": "The host's machine plays every side, so what holds a match up is how long that takes: of the 250 ms a turn lasts, 2 ms with 10 a side, 15 to 18 with 50, and 44 to 68 with 100, but 174 or more in 1 turn of 20 as two hundred meet among trees (measured in Node, on a machine with 22 cores). At 8 times the speed a turn is 31 ms, so big armies don't keep up with it. The sides of a turn don't need each other, so each could have a worker of its own. What costs is F-24's `many`."
+    },
+    {
+      "id": "channel",
+      "text": "What a guest says crosses the host's page on its way to the referee (parts.ts's `bridge`), so a page that's busy holds everyone up. Pre-cut handed each data channel itself to the referee's worker, which some browsers let a page do."
+    },
+    {
+      "id": "flood",
+      "text": "Nothing limits how many orders a page gives in a turn, and each may have the referee look for a way, so a page that's been changed could hold the match up. It matters once people play with those they don't know, as F-3's `who` does."
+    }
+  ]
 }

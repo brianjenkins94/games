@@ -16,6 +16,35 @@ export interface Body extends Place { "move"?: Move }
 
 export const isStill = ({ move }: Body) => move === undefined || move.speed === 0;
 
+// Which way that is, one of eight, from up the map and turning right. (a tenth of a turn or so off straight is straight, in
+// whole numbers)
+export function facing(dx: number, dy: number): number {
+	const [across, down] = [
+		Math.abs(dx),
+		Math.abs(dy)
+	];
+	const isAcross = 12 * down < 5 * across;
+	const isDown = 12 * across < 5 * down;
+
+	if (isAcross || isDown) {
+		return isAcross
+			? dx > 0
+				? 2
+				: 6
+			: dy > 0
+				? 4
+				: 0;
+	}
+
+	return dx > 0
+		? dy > 0
+			? 3
+			: 1
+		: dy > 0
+			? 5
+			: 7;
+}
+
 // StarCraft's approximate distance, which moving and seeing both go by.
 export function distance(dx: number, dy: number): number {
 	const low = Math.min(Math.abs(dx), Math.abs(dy));

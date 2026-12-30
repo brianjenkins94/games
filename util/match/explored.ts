@@ -1,13 +1,14 @@
-import type { Move, Place } from "./simulation";
+import type { Near } from "./border";
+import type { Limits } from "./history";
+import type { Eye } from "./works";
 import { isEntry } from "@brianjenkins94/util/env";
 import { PIECE } from "../phaser/pieces";
-import { Ground } from "./ground";
-import { CHECK } from "./history";
-import { distance, run } from "./simulation";
+import { Ground, tilesUnder } from "./ground";
+import { distance } from "./simulation";
 
 export type Tile = [column: number, row: number];
 
-export function eachTileSeen([column, row]: Tile, sight: number, callback: (column: number, row: number) => void) {
+function eachTileSeen([column, row]: Tile, sight: number, callback: (column: number, row: number) => void) {
 	for (let dx = -sight; dx <= sight; dx += 1) {
 		for (let dy = -sight; dy <= sight; dy += 1) {
 			if (distance(dx, dy) <= sight) {
@@ -17,6 +18,30 @@ export function eachTileSeen([column, row]: Tile, sight: number, callback: (colu
 	}
 }
 
+// Each tile by one number.
+export function tilesSeen(eyes: Eye[], { ground }: Pick<Limits, "ground">): Set<number> {
+	const seen = new Set<number>();
+
+	for (const eye of eyes) {
+		eachTileSeen(ground.tileAt(eye), eye.sight, function(column, row) {
+			if (column >= 0 && row >= 0 && column < ground.across && row < ground.down) {
+				seen.add(row * ground.across + column);
+			}
+		});
+	}
+
+	return seen;
+}
+
+// A unit is seen where its middle is, and a building where any of its ground is, or another could be built over it.
+export function isSeen(seen: Set<number>, { site, x, y }: Pick<Near, "site" | "x" | "y">, { ground }: Pick<Limits, "ground">): boolean {
+	return (site === undefined
+		? [
+				ground.tileAt({ "x": x, "y": y })
+			]
+		: tilesUnder(ground, { "x": x, "y": y }, site.size)).some(([column, row]) => seen.has(row * ground.across + column));
+}
+
 // What one side has seen of the ground, by the piece, so ground nobody has reached takes nothing.
 export class Explored {
 	// As far as this side knows: what it hasn't seen is taken as open.
@@ -24,9 +49,16 @@ export class Explored {
 
 	private readonly pieces = new Map<number, Uint8Array>();
 	private readonly real: Ground;
+	private readonly texts = new Map<number, string>();
 
-	constructor(real: Ground) {
+	constructor(real: Ground, state: Record<number, string> = {}) {
 		this.real = real;
+
+		for (const [piece, text] of Object.entries(state)) {
+			this.texts.set(Number(piece), text);
+			this.pieces.set(Number(piece), Uint8Array.from({ "length": 4 * text.length }, (_, index) => Number.parseInt(text[Math.floor(index / 4)], 16) >> (3 - index % 4) & 1));
+		}
+
 		this.ground = new Ground({ "height": real.down, "tilewidth": real.tile, "width": real.across }, (column, row) => this.has(column, row) && real.areaAt(column, row) === 0);
 	}
 
@@ -34,19 +66,15 @@ export class Explored {
 		return this.pieces.get(this.pieceOf(column, row))?.[row % PIECE * PIECE + column % PIECE] === 1;
 	}
 
-	// All that one saw as each turn ended, from where and when it began.
-	seeAlong(start: Place, moves: Move[], from: number, to: number, sight: number) {
-		let last = this.real.tileAt(start);
-
-		this.see(last, sight);
-		run(start, moves, from, to, (tick, place) => {
-			const tile = this.real.tileAt(place);
-
-			if (tick % CHECK === 0 && (tile[0] !== last[0] || tile[1] !== last[1])) {
-				last = tile;
-				this.see(tile, sight);
+	// (a tile is a bit, and a piece all of its own in hex)
+	get state(): Record<number, string> {
+		for (const [piece, tiles] of this.pieces) {
+			if (!this.texts.has(piece)) {
+				this.texts.set(piece, Array.from({ "length": tiles.length / 4 }, (_, index) => tiles.subarray(4 * index, 4 * index + 4).reduce((digit, tile) => 2 * digit + tile, 0).toString(16)).join(""));
 			}
-		});
+		}
+
+		return Object.fromEntries(this.texts);
 	}
 
 	// Which of what it hadn't seen blocks the way.
@@ -62,6 +90,7 @@ export class Explored {
 				}
 
 				this.pieces.get(piece)[row % PIECE * PIECE + column % PIECE] = 1;
+				this.texts.delete(piece);
 
 				if (this.real.areaAt(column, row) === 0) {
 					found.push([column, row]);

@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "assets": "bash scripts/assets.sh",
     "build": "tsx ../../util/vite/build.ts",
     "dev": "util-dev",
     "test": "silo test --inline --run \"node --import tsx --import ../../util/phaser/headless.ts\" && playwright test"

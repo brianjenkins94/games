@@ -6,7 +6,8 @@ import { FP, SPEEDS, TICK } from "../../util/match/simulation";
 import { createScene } from "../../util/phaser/scene";
 import { control, showControls } from "./controls";
 import { make, teams } from "./game";
-import { buildings, field } from "./levels/field";
+import { field } from "./levels/field";
+import { loadLooks, paintLooks, showUnit } from "./looks";
 
 // (as long as this at most is made up at once, for a page that was hidden)
 const AT_MOST = 250;
@@ -57,9 +58,7 @@ function thingOf(scene, side: number, number: number, { life }: Unit) {
 		things[side][number] = {
 			"who": who,
 			"thing": isThere(life)
-				? make(scene, teams[side], DRAWN[kind] ?? kind).setScale(kinds[kind].size === undefined
-						? 2 * kinds[kind].shape.w / FP / wide
-						: 1)
+				? make(scene, teams[side], DRAWN[kind] ?? kind)
 				: undefined
 		};
 	}
@@ -79,12 +78,11 @@ function showStatus() {
 }
 
 function preload(scene) {
-	for (const [name, image] of [
-		...field.tilesets.map((tileset) => [tileset.name, tileset.image]),
-		...Object.entries(buildings)
-	]) {
+	for (const { image, name } of field.tilemap.tilesets) {
 		scene.load.image(name, image);
 	}
+
+	loadLooks(scene);
 }
 
 function create(scene) {
@@ -100,6 +98,7 @@ function create(scene) {
 		}
 	}
 
+	paintLooks(scene);
 	pen = scene.add.graphics().setDepth(1);
 	control(played);
 	setInterval(showStatus, 100);
@@ -135,6 +134,10 @@ function update(scene, time: number, delta: number) {
 			const [x, y] = (["x", "y"] as const).map((axis) => (before[axis] + (body[axis] - before[axis]) * part) / FP);
 
 			thing.setPosition(x, y).setAlpha(0.35 + 0.65 * Math.floor(playing.progressOf(side, unit)?.part ?? 1));
+
+			if (kinds[kind].size === undefined) {
+				showUnit(thing.setData("faces", each.faces), scene.time.now, 2 * kinds[kind].shape.w / FP / wide);
+			}
 
 			const { d, h, w } = kinds[kind].shape;
 			const [across, down] = [d - h, d - w];

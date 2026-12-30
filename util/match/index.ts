@@ -1,19 +1,23 @@
 import type { Hub, RtcLink, Transport } from "@brianjenkins94/hub";
 import type { Orders } from "../phaser/things";
-import type { Limits } from "./history";
-import type { Look, OtherState, OwnState, Progress, Sealed, Seen, Shown, Start } from "./sides";
+import type { Limits, Start } from "./history";
+import type { Keep, Kept } from "./keep";
+import type { Order } from "./orders";
+import type { Kept as KeptMatch, RefereeOptions, State } from "./referee";
+import type { OwnSide, Progress } from "./sides";
 import type { Place } from "./simulation";
-import { createHub, dataChannelTransport, joinLobby } from "@brianjenkins94/hub";
+import type { ToWorker } from "./worker";
+import { createHub, dataChannelTransport, joinLobby, pipe, portTransport } from "@brianjenkins94/hub";
 import { linkPreviewHost, relayLoggerToHub, reportMetrics, watchPeerConnection } from "@brianjenkins94/observability";
 import { sendOrders, setInSight } from "../phaser/things";
-import { CHECK, named } from "./history";
-import { OtherSide, OwnSide } from "./sides";
+import { named } from "./history";
+import { keepHere } from "./keep";
+import { bridge, inParts } from "./parts";
+import { Player } from "./player";
 import { FP, SPEEDS, TICK } from "./simulation";
 
 const BEAT = 50;
-const HERE_EVERY = 1000;
-const GONE_AFTER = 5000;
-const HELD_UP = 1000;
+const KEEP_EVERY = 1000;
 const RETRY = 5000;
 // A page that comes back sooner goes on with the match it was in.
 const KEPT_FOR = 60000;
@@ -22,25 +26,8 @@ const AT_MOST = 1000;
 // How far from where it's drawn a unit can be to go there, not be put there.
 const CLOSE = 128;
 
-const TOPICS = [
-	"here",
-	"seats",
-	"look",
-	"sealed",
-	"seen",
-	"shown"
-] as const;
-
-interface Here { "player": string; "code"?: string }
-
-// Who hosts brings players together, and has nothing of the match but this. Everyone keeps the last one it said, so
-// whoever hosts next goes on from it.
-interface Seats { "id": string; "seats": Record<string, string>; "speed": number; "paused": boolean; "stepped": number; "code"?: string }
-
-// (between two players, and each says who it's for)
-interface Between { "from": string; "to": string; "message": unknown }
-
-interface Kept extends Seats { "at": number; "time": number; "team"?: string; "own"?: OwnState; "others": Record<string, OtherState> }
+// The way to a match's referee, which each player's page has to itself.
+export interface Way { "isHere": boolean; "connect": (transport: Transport, isHost: boolean) => () => void; "close"?: () => void }
 
 export interface MatchOptions {
 	"hub": Hub;
@@ -49,38 +36,32 @@ export interface MatchOptions {
 	"make": (scene, team: string, kind: string) => any;
 	"name": string;
 	"player": string;
+	// Beside this page, while it hosts.
+	"startReferee": (options: Omit<RefereeOptions, "now">) => Way;
 	"teams": string[];
 	// Where this page keeps its side, which no other has, for when it reloads.
-	"keep"?: { "read": () => string | null; "write": (text: string) => void };
+	"keep"?: Keep;
 }
 
 const matches = new WeakMap<object, Match>();
 
 export class Match {
-	code: string | undefined;
-	hosting = false;
 	readonly name: string;
 
-	private readonly heard = new Map<string, number>();
-	private readonly hub: Hub;
-	private readonly player: string;
 	private readonly keep: MatchOptions["keep"];
 	private readonly limits: Limits;
-	private readonly others = new Map<string, { "team": string; "side": OtherSide }>();
+	private readonly player: Player;
+	// Everyone whose page this one brings to the referee, wherever that is, with this one's own.
+	private readonly players = new Map<Transport, { "isHost": boolean; "leave"?: () => void }>();
+	private readonly startReferee: MatchOptions["startReferee"];
 	private readonly teams: string[];
 	private readonly scene;
 	private readonly make: MatchOptions["make"];
 	private readonly starts: Record<string, Start[]>;
 	// Each team's by its number, and who that is.
-	private readonly things: Record<string, ({ "thing": any; "at": number; "kind": string } | undefined)[]>;
+	private readonly things: Record<string, Map<number, { "thing": any; "at": number; "kind": string }>>;
 	private readonly watching;
 	private advancedAt: number;
-	// (what's said of this side, and of the others')
-	private readonly busy = {
-		"own": Promise.resolve(),
-		"others": Promise.resolve()
-	};
-
 	private drawnAt = Date.now();
 	// The match's own time, which goes as its host says.
 	private clock = {
@@ -90,43 +71,24 @@ export class Match {
 		"paused": false
 	};
 
-	// Who the next turn is waiting for, and since when.
-	private late: { "team": string; "since": number } | undefined;
 	private guests = 0;
-	private id: string | undefined;
 	private kept: Kept | undefined;
+	private keptAt = 0;
 	private online = false;
-	private own: { "team": string; "id": string; "side": OwnSide } | undefined;
-	private saidHereAt = -Infinity;
-	private seats: Record<string, string> = {};
-	// How many ticks its host has stepped it, ever, and how many are to come.
-	private stepped: number | undefined;
-	private steps = 0;
+	private saidOf: string | undefined;
+	// How many ticks its host has stepped it, ever.
+	private stepped = 0;
 	private turn = false;
+	private way: Way | undefined;
 
-	constructor(scene, { hub, keep, limits, make, name, player, teams }: MatchOptions) {
-		this.hub = hub;
+	constructor(scene, { hub, keep, limits, make, name, player, startReferee, teams }: MatchOptions) {
 		this.keep = keep;
 		this.limits = limits;
 		this.make = make;
 		this.name = name;
-		this.player = player;
+		this.startReferee = startReferee;
 		this.scene = scene;
 		this.teams = teams;
-		this.kept = JSON.parse(keep?.read() ?? "null") ?? undefined;
-
-		// (it went on while this page was gone)
-		if (this.kept !== undefined) {
-			const { at, paused, speed, stepped, time } = this.kept;
-
-			this.clock = {
-				"at": at,
-				"time": time,
-				"speed": speed,
-				"paused": paused
-			};
-			this.stepped = stepped;
-		}
 
 		this.advancedAt = this.now();
 		this.watching = {
@@ -136,23 +98,28 @@ export class Match {
 		// (each is known by its place in the level, which every page has, and so is its kind)
 		this.things = Object.fromEntries(teams.map((team) => [
 			team,
-			scene.query(team).map((thing) => ({
-				"thing": thing,
-				"at": 0,
-				"kind": kindOf(thing, limits)
-			}))
+			new Map(scene.query(team).map((thing, number) => [
+				number,
+				{
+					"thing": thing,
+					"at": 0,
+					"kind": kindOf(thing, limits)
+				}
+			]))
 		]));
 		this.starts = Object.fromEntries(teams.map((team) => [
 			team,
-			this.things[team].map(({ kind, thing }) => ({
+			Array.from(this.things[team].values(), ({ kind, thing }) => ({
 				"x": Math.round(thing.x * FP),
 				"y": Math.round(thing.y * FP),
 				"kind": kind
 			}))
 		]));
 
-		for (const { thing } of Object.values(this.things).flat()) {
-			setInSight(thing, false);
+		for (const things of Object.values(this.things)) {
+			for (const { thing } of things.values()) {
+				setInSight(thing, false);
+			}
 		}
 
 		sendOrders(scene, {
@@ -162,47 +129,68 @@ export class Match {
 			"train": (told, kind) => { this.train(told, kind); },
 			"cancel": (told, index) => { this.cancel(told, index); }
 		});
-		hub.subscribe(this.subject("here"), (data) => {
-			if (typeof (data as Here)?.player === "string") {
-				this.seat(data as Here);
-			}
+		this.player = new Player({
+			"limits": limits,
+			"player": player,
+			"starts": this.starts,
+			"onMatch": (state, isAnother) => { this.follow(state, isAnother); },
+			"onJoin": () => { this.join(); },
+			"onRedone": () => {
+				this.watching.log.info("this side is as the referee has it");
+				this.draw();
+			},
+			"onSeen": (changes) => { this.see(changes); }
 		});
-		hub.subscribe(this.subject("seats"), (data) => {
-			const { id, seats } = (data ?? {}) as Partial<Seats>;
-
-			if (typeof id === "string" && typeof seats === "object" && seats !== null) {
-				this.follow(data as Seats);
-			}
-		});
-		this.hear("look", "own", async (from, look) => { await this.answerLook(from, look as Look); });
-		this.hear("sealed", "others", async (from, sealed) => { await this.hearSealed(from, sealed as Sealed); });
-		this.hear("seen", "own", async (from, seen) => { await this.answerSeen(from, seen as Seen); });
-		this.hear("shown", "others", async (from, shown) => { await this.hearShown(from, shown as Shown); });
 		matches.set(scene, this);
 	}
 
-	get team(): string | undefined {
-		return this.teams.find((team) => this.seats[team] === this.player);
+	// What this page kept before it reloaded, before it meets anyone.
+	async remember() {
+		try {
+			this.kept = await this.keep?.read();
+			this.player.remember(this.kept?.side);
+		} catch (error) {
+			this.watching.log.warn(`Unable to read what this page kept: ${String(error)}`);
+		}
 	}
 
-	// What another player did that can't be done, if anything.
+	get code(): string | undefined {
+		return this.player.code;
+	}
+
+	set code(code: string | undefined) {
+		this.player.code = code;
+	}
+
+	// Whether the referee is beside this page.
+	get hosting(): boolean {
+		return this.way?.isHere === true;
+	}
+
+	get team(): string | undefined {
+		return this.player.team;
+	}
+
+	// What a player brought to this referee that wasn't their side as it was, if anything, which it didn't take.
 	get fault(): string | undefined {
-		return [
-			...this.others.values()
-		].map(({ side, team }) => (side.fault === undefined
-			? undefined
-			: `${team}'s ${side.fault}`)).find((fault) => fault !== undefined);
+		return this.player.state?.fault;
 	}
 
 	// Who's held the match up for a while, if anyone. In a few seconds more it goes on without them.
 	get waitingFor(): string | undefined {
-		return this.late !== undefined && performance.now() - this.late.since >= HELD_UP
-			? this.late.team
-			: undefined;
+		const late = this.player.state?.late;
+
+		return late === this.team
+			? undefined
+			: late;
 	}
 
 	get gone(): string[] {
-		return [...this.others].filter(([player]) => this.isGone(player)).map(([, { team }]) => team);
+		return this.player.state?.gone ?? [];
+	}
+
+	private get own(): OwnSide | undefined {
+		return this.player.own;
 	}
 
 	get speed(): number {
@@ -214,24 +202,19 @@ export class Match {
 	}
 
 	get full(): boolean {
-		return this.teams.every((team) => this.seats[team] !== undefined);
+		return this.teams.every((team) => this.player.state?.teams.includes(team) === true);
 	}
 
 	seenAt(column: number, row: number): "before" | "now" | undefined {
-		return this.own?.side.seenAt(column, row);
+		return this.own?.seenAt(column, row);
 	}
 
 	// How far along a building is.
 	progressOf(thing): Progress | undefined {
-		for (const { side, team } of [
-			...this.own === undefined
-				? []
-				: [this.own],
-			...this.others.values()
-		]) {
-			const number = this.things[team].findIndex((each) => each?.thing === thing);
+		for (const [team, side] of this.sides) {
+			const number = this.numberOf(team, thing);
 
-			if (number !== -1) {
+			if (number !== undefined) {
 				const progress = side.progressOf(number);
 
 				return progress?.rally === undefined
@@ -248,7 +231,7 @@ export class Match {
 
 	// Where a building would go, and whether there's room for it, as far as this player knows.
 	siteAt(kind: string, x: number, y: number): { "x": number; "y": number; "isFree": boolean } | undefined {
-		const site = this.own?.side.siteAt(kind, this.placeAt(x, y));
+		const site = this.own?.siteAt(kind, this.placeAt(x, y));
 
 		return site === undefined
 			? undefined
@@ -257,7 +240,7 @@ export class Match {
 
 	// What's to be marked out as this turn ends.
 	get marks(): { "kind": string; "x": number; "y": number }[] {
-		return (this.own?.side.marks ?? []).map(({ kind, x, y }) => ({ "kind": kind, "x": x / FP, "y": y / FP }));
+		return (this.own?.marks ?? []).map(({ kind, x, y }) => ({ "kind": kind, "x": x / FP, "y": y / FP }));
 	}
 
 	// For everyone in the match, so only its host sets it.
@@ -267,6 +250,9 @@ export class Match {
 		}
 
 		this.goAt(speed, this.paused);
+		this.player.tell({
+			"set": { "speed": speed }
+		});
 		this.watching.log.info(`played at ${String(speed)} times the speed`);
 	}
 
@@ -275,8 +261,10 @@ export class Match {
 			throw new Error("Only a match's host pauses it.");
 		}
 
-		this.steps = 0;
 		this.goAt(this.speed, paused);
+		this.player.tell({
+			"set": { "paused": paused }
+		});
 		this.watching.log.info(paused
 			? "paused"
 			: "goes on");
@@ -288,20 +276,51 @@ export class Match {
 			this.pause();
 		}
 
-		this.steps += ticks;
+		this.player.tell({
+			"set": { "steps": ticks }
+		});
 	}
 
-	// Another's page carries the match over its link, and nothing else of this page's or its editor's.
-	link(transport: Transport) {
-		return this.hub.link(transport, {
-			"requests": [],
-			"topics": TOPICS.map((topic) => this.subject(topic))
-		});
+	// Another's page, or this one, is brought to the referee by a way of its own, so nobody's messages come to anyone else.
+	bring(transport: Transport, isHost = false): () => void {
+		const player = {
+			"isHost": isHost,
+			"leave": this.way?.connect(transport, isHost)
+		};
+
+		this.players.set(transport, player);
+
+		return () => {
+			player.leave?.();
+			this.players.delete(transport);
+		};
+	}
+
+	// Through whoever has the turn.
+	reachThrough(transport: Transport): () => void {
+		return this.player.talk(transport);
+	}
+
+	private goBy(way: Way | undefined) {
+		for (const player of this.players.values()) {
+			player.leave?.();
+			player.leave = undefined;
+		}
+
+		this.way?.close?.();
+		this.way = way;
+
+		for (const [transport, player] of this.players) {
+			player.leave = way?.connect(transport, player.isHost);
+		}
 	}
 
 	// An editor hears how each link is doing.
 	linkHere({ channel, closed, connection }: RtcLink, to: "guest" | "host") {
-		const unlink = this.link(dataChannelTransport(channel));
+		const transport = inParts(dataChannelTransport(channel));
+		const unlink = to === "host"
+			? this.reachThrough(transport)
+			: this.bring(transport);
 		const stop = watchPeerConnection(connection, {
 			"name": this.nameLink(to),
 			"channel": () => channel,
@@ -316,41 +335,27 @@ export class Match {
 
 	// One page in a browser has the turn. It hosts, unless the match has a host elsewhere, which it then reaches for the rest.
 	takeTurn() {
+		// (not held back while the page is hidden, as a timer is)
+		const [here, out] = pipe({ "schedule": queueMicrotask });
+
 		this.turn = true;
-		this.host();
+		this.bring(out, true);
+
+		if (this.code === undefined) {
+			this.host();
+		}
+
+		this.player.talk(here);
 		this.goOnline();
 	}
 
 	beat() {
-		const now = performance.now();
-
-		if (now - this.saidHereAt >= HERE_EVERY) {
-			this.saidHereAt = now;
-			this.hub.publish(this.subject("here"), { "player": this.player, "code": this.code } satisfies Here);
-		}
-
-		// (a turn's worth at a time, once the last is played, so none is lost waiting for the others)
-		if (this.hosting && this.steps > 0 && this.own?.side.isBehind !== true) {
-			const ticks = Math.min(this.steps, CHECK);
-
-			this.steps -= ticks;
-			this.stepTo((this.stepped ?? 0) + ticks);
-		}
-
+		this.player.beat();
 		this.advance();
 
-		if (this.hosting) {
-			this.hub.publish(this.subject("seats"), {
-				"id": this.id,
-				"seats": this.seats,
-				"speed": this.speed,
-				"paused": this.paused,
-				"stepped": this.stepped,
-				"code": this.code
-			} satisfies Seats);
+		if (Date.now() - this.keptAt >= KEEP_EVERY) {
+			this.save();
 		}
-
-		this.ask();
 	}
 
 	// A side is simulated here as time passes, with a page hidden too, and drawn as it is.
@@ -365,71 +370,38 @@ export class Match {
 		this.drawnAt += sinceDrawn;
 
 		if (this.own !== undefined) {
-			this.own.side.pass(elapsed);
-			this.playTurns();
+			this.own.pass(elapsed);
+
+			// (once every other has said what it did in the last, and nobody waits for one that's gone)
+			while (this.player.playOn()) {
+				// (until the next isn't due, or isn't known)
+			}
+
 			this.draw();
 		}
 
-		for (const { side, team } of this.others.values()) {
-			for (const [index, place] of side.places().entries()) {
-				const { kind, thing } = this.things[team][index] ?? {};
+		for (const [team, side] of this.player.others) {
+			for (const number of side.numbers) {
+				const { kind, thing } = this.things[team].get(number) ?? {};
+				const place = side.placeOf(number);
 
 				if (place !== undefined && thing !== undefined) {
 					this.approach(thing, place, this.limits.kinds[kind].speed, sinceDrawn * Math.max(1, this.speed));
+					thing.setData("faces", side.facingOf(number));
 				}
 			}
 		}
 	}
 
-	// Every page plays the same turn, each its own side, once each has shown the others what they have in sight. Nobody
-	// waits for one that's gone.
-	private playTurns() {
-		const { side } = this.own;
-		const others = [...this.others].map(([player, { "side": theirs, team }]) => ({
-			"team": team,
-			"side": theirs,
-			"isGone": this.isGone(player)
-		}));
-		let hasPlayed = false;
-
-		while (side.isDue && others.every((other) => other.isGone || other.side.isShown)) {
-			side.playTurn(others.flatMap((other) => other.side.near(other.isGone)), others.flatMap((other) => other.side.buildings));
-			hasPlayed = true;
-		}
-
-		if (hasPlayed) {
-			this.ask();
-		}
-
-		const late = side.isDue
-			? others.find((other) => !other.isGone && !other.side.isShown)?.team
-			: undefined;
-
-		if (hasPlayed || late !== this.late?.team) {
-			this.late = late === undefined
-				? undefined
-				: {
-						"team": late,
-						"since": performance.now()
-					};
-		}
-
-		for (const [player, look] of side.early) {
-			if (look.check <= side.latest) {
-				side.early.delete(player);
-				void this.answerLook(player, look);
-			}
-		}
-	}
-
-	private isGone(player: string): boolean {
-		return performance.now() - this.heard.get(player) > GONE_AFTER;
-	}
-
-	private ask() {
-		for (const [player, { side }] of this.others) {
-			this.tell("look", player, side.look());
-		}
+	private get sides(): [string, Pick<OwnSide, "progressOf">][] {
+		return [
+			...this.own === undefined
+				? []
+				: [
+						[this.team, this.own] as [string, OwnSide]
+					],
+			...this.player.others
+		];
 	}
 
 	private now(): number {
@@ -444,7 +416,7 @@ export class Match {
 		if (speed !== this.speed || paused !== this.paused) {
 			if (paused) {
 				this.advance();
-				this.own?.side.pause();
+				this.own?.pause();
 			}
 
 			this.clock = {
@@ -456,50 +428,55 @@ export class Match {
 		}
 	}
 
-	private stepTo(stepped: number) {
-		this.clock.time += (stepped - (this.stepped ?? stepped)) * TICK;
-		this.stepped = stepped;
-	}
-
 	private draw() {
-		const { side, team } = this.own;
+		const places = this.own.drawn();
 
-		for (const [number, place] of side.drawn().entries()) {
-			const thing = this.thingOf(team, number, side.whoIs(number));
+		// (one that hadn't come to be after all is gone)
+		for (const number of new Set([
+			...this.things[this.team].keys(),
+			...places.keys()
+		])) {
+			const thing = this.thingOf(this.team, number, this.own.whoIs(number));
+			const place = places[number];
 
 			if (thing !== undefined && place !== undefined) {
-				Object.assign(thing, { "x": place.x / FP, "y": place.y / FP });
+				Object.assign(thing, { "x": place.x / FP, "y": place.y / FP }).setData("faces", this.own.facingOf(number));
 			}
 		}
 	}
 
-	// Made as it's first drawn, and gone once nobody has its number, or another has.
+	// Made as it's first drawn, and gone once nobody has its number.
 	private thingOf(team: string, number: number, who: { "at": number; "kind": string } | undefined) {
 		const things = this.things[team];
-		const before = things[number];
+		const before = things.get(number);
 
 		if (before?.at !== who?.at || before?.kind !== who?.kind) {
 			before?.thing.destroy();
-			things[number] = who === undefined
-				? undefined
-				: {
-						...who,
-						"thing": this.make(this.scene, team, who.kind)
-					};
+			things.delete(number);
+
+			if (who !== undefined) {
+				things.set(number, {
+					...who,
+					"thing": this.make(this.scene, team, who.kind)
+				});
+			}
 		}
 
-		return things[number]?.thing;
+		return things.get(number)?.thing;
+	}
+
+	private numberOf(team: string, thing): number | undefined {
+		return [
+			...this.things[team] ?? []
+		].find(([, each]) => each.thing === thing)?.[0];
 	}
 
 	invite(): string {
 		this.code ??= crypto.randomUUID().slice(0, 8);
-		this.saidHereAt = -Infinity;
+		this.player.sayHere();
+		this.goOnline();
 
 		return this.code;
-	}
-
-	private subject(what: typeof TOPICS[number]) {
-		return `app.${this.name}.${what}`;
 	}
 
 	private nameLink(to: "guest" | "host"): string {
@@ -512,112 +489,102 @@ export class Match {
 		return `guest ${String(this.guests)}`;
 	}
 
+	// The referee is beside this page, and goes on with the match the last had, or that this page was in as it was reloaded.
 	private host() {
-		this.hosting = true;
-		this.stepped ??= 0;
+		const { "state": now } = this.player;
+		const state = now ?? (this.kept !== undefined && Date.now() - this.kept.at < KEPT_FOR
+			? this.kept.state
+			: undefined);
+		const kept: KeptMatch | undefined = state === undefined
+			? undefined
+			: {
+					...state,
+					"teams": state.teams.filter((team) => !state.gone.includes(team)),
+					...this.player.kept,
+					"code": this.code ?? state.code
+				};
 
-		// (a save reloads every page of a match at once, and the first back has only what it kept)
-		if (this.id === undefined && this.kept !== undefined && Date.now() - this.kept.at < KEPT_FOR) {
-			this.id = this.kept.id;
-			this.seats = this.kept.seats;
-		}
-
-		this.id ??= crypto.randomUUID();
+		this.goBy(this.startReferee({ "limits": this.limits, "starts": this.starts, "kept": kept }));
 		this.watching.log.info("hosting");
-
-		for (const player of Object.values(this.seats)) {
-			this.heard.set(player, performance.now());
-		}
-
-		this.sit();
 	}
 
-	private seat({ player, code }: Here) {
-		const now = performance.now();
-
-		this.heard.set(player, now);
-		this.code ??= code;
-		this.goOnline();
-
-		if (this.hosting && !Object.values(this.seats).includes(player)) {
-			const free = this.teams.find((team) => this.seats[team] === undefined || now - (this.heard.get(this.seats[team]) ?? -Infinity) > GONE_AFTER);
-
-			if (free !== undefined) {
-				this.seats = { ...this.seats, [free]: player };
-				this.watching.log.info(`${player} plays ${free}`);
-				this.sit();
-			}
+	private follow({ code, fault, paused, speed, stepped }: State, isAnother: boolean) {
+		// (whoever hosts may be a stranger, and one with no end to its speed would hold this page up)
+		if (SPEEDS.includes(speed)) {
+			this.goAt(speed, paused);
 		}
-	}
 
-	private follow({ id, seats, speed, paused, stepped, code }: Seats) {
-		if (!this.hosting) {
-			// (whoever hosts may be a stranger, and one with no end to its speed would hold this page up)
-			if (SPEEDS.includes(speed)) {
-				this.goAt(speed, paused);
-			}
+		if (!isAnother && Number.isSafeInteger(stepped)) {
+			this.clock.time += (stepped - this.stepped) * TICK;
+		}
 
-			if (Number.isSafeInteger(stepped)) {
-				this.stepTo(stepped);
-			}
+		if (stepped !== this.stepped) {
+			this.stepped = stepped;
+			this.advance();
+		}
 
-			this.id = id;
-			this.seats = seats;
-			this.code = code ?? this.code;
-			this.sit();
+		if (fault !== undefined && fault !== this.saidOf) {
+			this.watching.log.warn(fault);
+		}
+
+		this.saidOf = fault;
+
+		if (code !== undefined) {
+			this.goOnline();
 		}
 	}
 
-	// Each player's side is as this page has it, from the level's start or from what it kept.
-	private sit() {
-		const { team } = this;
+	private join() {
+		this.watching.log.info(`plays ${this.team}`);
 
-		if (team !== undefined && (this.own?.team !== team || this.own.id !== this.id)) {
-			const kept = this.kept?.id === this.id && this.kept.team === team
-				? this.kept
-				: undefined;
-
-			this.kept = kept;
-			this.others.clear();
-			this.own = {
-				"team": team,
-				"id": this.id,
-				"side": new OwnSide(this.starts[team], this.limits, kept?.own)
-			};
-
-			for (const each of this.teams) {
-				this.startAgain(each, each === team);
-			}
-
-			this.draw();
-			this.scene.events.emit("joined");
+		for (const team of this.teams) {
+			this.startAgain(team, team === this.team);
 		}
 
-		for (const [each, player] of Object.entries(this.seats)) {
-			if (this.own !== undefined && player !== this.player && this.others.get(player)?.team !== each) {
-				for (const [gone, { "team": theirs }] of this.others) {
-					if (theirs === each) {
-						this.others.delete(gone);
-					}
-				}
+		this.draw();
+		this.scene.events.emit("joined");
+	}
 
-				this.startAgain(each, false);
+	private see(changes: { "team": string; "came": number[]; "went": number[] }[]) {
+		for (const { came, team, went } of changes) {
+			const side = this.player.others.get(team);
+			const goes = went.map((number) => this.things[team].get(number)?.kind);
 
-				this.others.set(player, {
-					"team": each,
-					"side": new OtherSide(this.starts[each], this.limits, this.own.side, Date.now, this.kept?.others[player])
-				});
+			for (const number of new Set([
+				...this.things[team].keys(),
+				...side.numbers
+			])) {
+				const before = this.things[team].get(number)?.thing;
+				const place = side.placeOf(number);
+				const thing = this.thingOf(team, number, side.whoIs(number));
 
-				if (!this.heard.has(player)) {
-					this.heard.set(player, performance.now());
+				if (thing !== undefined && (thing !== before || came.includes(number) || went.includes(number))) {
+					Object.assign(thing, place === undefined
+						? {}
+						: { "x": place.x / FP, "y": place.y / FP });
+					setInSight(thing, place !== undefined);
 				}
 			}
+
+			for (const number of came) {
+				this.watching.log.debug(`${team}'s ${side.whoIs(number).kind} comes into sight`);
+			}
+
+			for (const kind of goes) {
+				this.watching.log.debug(`${team}'s ${kind} goes out of sight`);
+			}
 		}
+
+		// (the next turn may be waiting for it)
+		this.advance();
 	}
 
 	// With those a team began with, and nobody it made in another match.
 	private startAgain(team: string, isInSight: boolean) {
-		for (const number of this.things[team].keys()) {
+		for (const number of new Set([
+			...this.things[team].keys(),
+			...this.starts[team].keys()
+		])) {
 			const start = this.starts[team][number];
 			const thing = this.thingOf(team, number, start === undefined
 				? undefined
@@ -631,7 +598,7 @@ export class Match {
 
 	// (none of another's, as nobody orders those)
 	private ownOf(things: any[]): number[] {
-		return things.map((thing) => this.things[this.own?.team]?.findIndex((each) => each?.thing === thing) ?? -1).filter((unit) => unit !== -1);
+		return things.map((thing) => this.numberOf(this.team, thing)).filter((unit) => unit !== undefined);
 	}
 
 	private placeAt(x: number, y: number): Place {
@@ -643,15 +610,25 @@ export class Match {
 		};
 	}
 
+	// (it's kept with the next beat, not in a while)
+	private order(order: Order): boolean {
+		this.keptAt = 0;
+
+		return this.player.order(order);
+	}
+
 	private build(kind: string, x: number, y: number): boolean {
 		if (this.limits.kinds[kind]?.size === undefined) {
 			throw new Error(`Unable to build ${named(kind)}.`);
 		}
 
-		const isBuilt = this.own?.side.build(kind, this.placeAt(x, y)) === true;
+		const isBuilt = this.order({
+			"build": kind,
+			"to": this.placeAt(x, y)
+		});
 
 		if (isBuilt) {
-			this.watching.log.debug(`${this.own.team} builds ${named(kind)} at ${String(Math.round(x))}, ${String(Math.round(y))}`);
+			this.watching.log.debug(`${this.team} builds ${named(kind)} at ${String(Math.round(x))}, ${String(Math.round(y))}`);
 		}
 
 		return isBuilt;
@@ -661,8 +638,8 @@ export class Match {
 		const buildings = this.ownOf(told);
 
 		if (buildings.length > 0) {
-			this.own.side.train(buildings, kind);
-			this.watching.log.debug(`${this.own.team}'s ${buildings.map((unit) => unit + 1).join(", ")} trains ${named(kind)}`);
+			this.order({ "train": buildings, "kind": kind });
+			this.watching.log.debug(`${this.team}'s ${buildings.map((unit) => unit + 1).join(", ")} trains ${named(kind)}`);
 		}
 	}
 
@@ -670,9 +647,9 @@ export class Match {
 		const buildings = this.ownOf(told);
 
 		if (buildings.length > 0) {
-			this.own.side.cancel(buildings, index);
+			this.order({ "cancel": buildings, "index": index });
 			this.draw();
-			this.watching.log.debug(`${this.own.team} calls off ${buildings.map((unit) => unit + 1).join(", ")}${index === undefined
+			this.watching.log.debug(`${this.team} calls off ${buildings.map((unit) => unit + 1).join(", ")}${index === undefined
 				? ""
 				: `'s ${String(index + 1)}`}`);
 		}
@@ -682,8 +659,8 @@ export class Match {
 		const units = this.ownOf(told);
 
 		if (units.length > 0) {
-			this.own.side.stop(units);
-			this.watching.log.debug(`${this.own.team} stops ${units.map((unit) => unit + 1).join(", ")}`);
+			this.order({ "stop": units });
+			this.watching.log.debug(`${this.team} stops ${units.map((unit) => unit + 1).join(", ")}`);
 		}
 	}
 
@@ -691,90 +668,15 @@ export class Match {
 		const units = this.ownOf(sent);
 
 		if (units.length > 0) {
-			this.own.side.send(units, this.placeAt(x, y), how);
-			this.watching.log.debug(`${this.own.team} sends ${units.map((unit) => unit + 1).join(", ")}${how.isNext === true
+			this.order({
+				...how,
+				"send": units,
+				"to": this.placeAt(x, y)
+			});
+			this.watching.log.debug(`${this.team} sends ${units.map((unit) => unit + 1).join(", ")}${how.isNext === true
 				? " next"
 				: ""} to ${String(Math.round(x))}, ${String(Math.round(y))}`);
 		}
-	}
-
-	// One at a time, in the order they came, as each goes on from the last.
-	private hear(topic: typeof TOPICS[number], whose: "others" | "own", listener: (from: string, message: unknown) => Promise<void>) {
-		this.hub.subscribe(this.subject(topic), (data) => {
-			const { from, message, to } = (data ?? {}) as Partial<Between>;
-
-			if (to === this.player && message !== undefined && message !== null && this.others.has(from)) {
-				this.busy[whose] = this.busy[whose].then(async () => listener(from, message)).catch((error: unknown) => {
-					this.watching.log.warn(`Unable to read what ${from} sent: ${String(error)}`);
-				});
-			}
-		});
-	}
-
-	private tell(topic: typeof TOPICS[number], to: string, message: unknown) {
-		if (message !== undefined) {
-			this.hub.publish(this.subject(topic), {
-				"from": this.player,
-				"to": to,
-				"message": message
-			} satisfies Between);
-		}
-	}
-
-	private async answerLook(from: string, look: Look) {
-		const answer = await this.own?.side.answerLook(from, look);
-
-		// (kept before it's told, as what's sealed can't be taken back)
-		this.save();
-		this.tell("sealed", from, answer);
-	}
-
-	private async hearSealed(from: string, sealed: Sealed) {
-		const answer = await this.others.get(from)?.side.hearSealed(sealed);
-
-		this.save();
-		this.tell("seen", from, answer);
-	}
-
-	private async answerSeen(from: string, seen: Seen) {
-		this.tell("shown", from, await this.own?.side.answerSeen(from, seen, this.others.get(from).side.count));
-	}
-
-	private async hearShown(from: string, shown: Shown) {
-		const { side, team } = this.others.get(from);
-		const before = side.fault;
-		const changed = await side.hearShown(shown);
-
-		for (const unit of changed?.went ?? []) {
-			setInSight(this.things[team][unit].thing, false);
-			this.watching.log.debug(`${team}'s ${String(unit + 1)} goes out of sight`);
-		}
-
-		if (changed !== undefined) {
-			for (const [unit, place] of side.places().entries()) {
-				const before = this.things[team][unit]?.thing;
-				const thing = this.thingOf(team, unit, side.whoIs(unit));
-
-				if (thing !== undefined && (thing !== before || changed.came.includes(unit))) {
-					Object.assign(thing, place === undefined
-						? {}
-						: { "x": place.x / FP, "y": place.y / FP });
-					setInSight(thing, place !== undefined);
-				}
-			}
-
-			for (const unit of changed.came) {
-				this.watching.log.debug(`${team}'s ${String(unit + 1)} comes into sight`);
-			}
-		}
-
-		if (side.fault !== before) {
-			this.watching.log.warn(`${from} cheats: ${this.fault}`);
-		}
-
-		this.save();
-		// (the next turn may be waiting for it)
-		this.advance();
 	}
 
 	private approach(thing, place: Place, speed: number, elapsed: number) {
@@ -790,21 +692,17 @@ export class Match {
 	}
 
 	save() {
-		if (this.keep !== undefined && this.own !== undefined) {
-			this.keep.write(JSON.stringify({
-				"at": Date.now(),
-				"id": this.id,
-				"time": this.now(),
-				"seats": this.seats,
-				"speed": this.speed,
-				"paused": this.paused,
-				"stepped": this.stepped ?? 0,
-				"code": this.code,
-				"team": this.own.team,
-				"own": this.own.side.state,
-				"others": Object.fromEntries([...this.others].map(([player, { side }]) => [player, side.state]))
-			} satisfies Kept));
+		const { keeps, state } = this.player;
+
+		this.keptAt = Date.now();
+
+		if (this.keep === undefined || this.own === undefined) {
+			return;
 		}
+
+		this.keep.write({ "at": this.keptAt, "state": state, "side": keeps }).catch((error: unknown) => {
+			this.watching.log.warn(`Unable to keep this side: ${String(error)}`);
+		});
 	}
 
 	private goOnline() {
@@ -818,24 +716,34 @@ export class Match {
 		// (imported once it's wanted: PeerJS opens a connection as it loads, to try the browser out)
 		const { reach } = await import("./online");
 		const joining = {
-			"link": (transport: Transport) => this.link(transport),
+			"bring": (transport: Transport) => this.bring(transport),
 			"nameLink": (to: "guest" | "host") => this.nameLink(to),
 			...this.watching
 		};
 
 		for (;;) {
 			try {
-				const { hostGone } = await reach(`${this.name}-${this.code}`, joining);
+				const reached = await reach(`${this.name}-${this.code}`, joining);
 
-				if (hostGone === undefined) {
+				if (reached === undefined) {
+					if (!this.hosting) {
+						this.host();
+					}
+
 					return;
 				}
 
-				this.hosting = false;
-				await hostGone;
-				this.host();
+				this.goBy({ "isHere": false, "connect": reached.connect });
+				this.player.sayHere();
+				await reached.hostGone;
+				this.goBy(undefined);
 			} catch (error) {
 				this.watching.log.warn(`Unable to reach the match online: ${String(error)}`);
+
+				if (!this.hosting) {
+					this.host();
+				}
+
 				await new Promise((resolve) => {
 					setTimeout(resolve, RETRY);
 				});
@@ -872,19 +780,52 @@ function playerHere(): string {
 	return sessionStorage.getItem(key);
 }
 
+// (a worker's timers aren't held back, so everyone's match goes on while the page that hosts it is hidden)
+function startReferee({ kept, limits, starts }: Omit<RefereeOptions, "now">): Way {
+	const worker = new Worker(new URL("./worker.ts", import.meta.url), { "type": "module" });
+	const say = (message: ToWorker, ports: MessagePort[] = []) => { worker.postMessage(message, ports); };
+	let count = 0;
+
+	say({
+		"start": {
+			"ground": limits.ground.plain,
+			"kinds": limits.kinds,
+			"starts": starts,
+			"kept": kept
+		}
+	});
+
+	return {
+		"isHere": true,
+		"connect": function(transport, isHost) {
+			const { port1, port2 } = new MessageChannel();
+			const stop = bridge(transport, portTransport(port1));
+			const number = count;
+
+			count += 1;
+			say({ "connect": number, "isHost": isHost }, [port2]);
+
+			return () => {
+				stop();
+				port1.close();
+				say({ "leave": number });
+			};
+		},
+		"close": () => { worker.terminate(); }
+	};
+}
+
 export function joinMatch(scene, { limits, make, name, teams }: Pick<MatchOptions, "limits" | "make" | "name" | "teams">): Match {
 	const hub = createHub();
 	const player = playerHere();
 	const match = new Match(scene, {
 		"hub": hub,
-		"keep": {
-			"read": () => sessionStorage.getItem(`${name} ${player}`),
-			"write": (text) => { sessionStorage.setItem(`${name} ${player}`, text); }
-		},
+		"keep": keepHere(`${name} ${player}`),
 		"limits": limits,
 		"make": make,
 		"name": name,
 		"player": player,
+		"startReferee": startReferee,
 		"teams": teams
 	});
 	const here = new URL(location.href);
@@ -894,11 +835,13 @@ export function joinMatch(scene, { limits, make, name, teams }: Pick<MatchOption
 	// An editor watches, and carries none of the match.
 	linkPreviewHost(hub);
 
-	// (the pages an editor serves are beside each other, and another editor's are elsewhere. One opened with a room only
-	// meets those opened with it, as a test's are, with another match going on beside it)
-	joinLobby(`${name} ${new URL("..", location.href).pathname} ${here.searchParams.get("room") ?? ""} ${match.code ?? ""}`, {
-		"onHost": () => { match.takeTurn(); },
-		"onLink": (link, to) => { match.linkHere(link, to); }
+	void match.remember().then(function() {
+		// (the pages an editor serves are beside each other, and another editor's are elsewhere. One opened with a room only
+		// meets those opened with it, as a test's are, with another match going on beside it)
+		joinLobby(`${name} ${new URL("..", location.href).pathname} ${here.searchParams.get("room") ?? ""} ${match.code ?? ""}`, {
+			"onHost": () => { match.takeTurn(); },
+			"onLink": (link, to) => { match.linkHere(link, to); }
+		});
 	});
 
 	// (one with nobody else in its match has told nobody anything, so it hasn't been kept)

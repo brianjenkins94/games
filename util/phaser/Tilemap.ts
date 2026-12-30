@@ -124,27 +124,19 @@ class ObjectLayer {
 	}
 }
 
-// What a tile says of itself, as Tiled has it. A thing made of one has it as its data.
-function saying(name: string, value: boolean | string) {
-	return [
-		{
-			"id": 0,
-			"properties": [
-				{
-					"name": name,
-					"type": typeof value === "boolean"
-						? "bool"
-						: "string",
-					"value": value
-				}
-			]
-		}
-	];
+// What a tile says of itself, as Tiled has it, by its place in its tileset.
+export function blocking(id: number) {
+	return {
+		"id": id,
+		"properties": [
+			{ "name": "blocks", "type": "bool", "value": true }
+		]
+	};
 }
 
-export const BLOCKS = saying("blocks", true);
-
-export const ofKind = (kind: string) => saying("kind", kind);
+export const BLOCKS = [
+	blocking(0)
+];
 
 export class Tilemap {
 	compressionlevel = -1;
@@ -162,6 +154,8 @@ export class Tilemap {
 	type = "map";
 	version = "1.10";
 	width: number;
+	// (Phaser copies a map deeply, and never sees a private field)
+	readonly #blocking = new Set<number>();
 
 	constructor(width: number, height: number, tileWidth = 32, tileHeight = 32) {
 		this.width = width;
@@ -170,18 +164,26 @@ export class Tilemap {
 		this.tileheight = tileHeight;
 	}
 
-	addTileset(name: string, imagePath: string, tileProperties: object[] = []) {
+	addTileset(name: string, imagePath: string, tileProperties: { "id": number }[] = [], columns = 1, rows = 1) {
+		const before = this.tilesets.at(-1);
+		const firstgid = before === undefined
+			? 1
+			: before.firstgid + before.tilecount;
+
+		for (const { id } of tileProperties) {
+			this.#blocking.add(firstgid + id);
+		}
+
 		this.tilesets.push({
-			"columns": 1,
-			// TODO: This assumes one tile per tileset.
-			"firstgid": this.tilesets.length + 1,
+			"columns": columns,
+			"firstgid": firstgid,
 			"image": imagePath,
-			"imageheight": this.tileheight,
-			"imagewidth": this.tilewidth,
+			"imageheight": this.tileheight * rows,
+			"imagewidth": this.tilewidth * columns,
 			"margin": 0,
 			"name": name,
 			"spacing": 0,
-			"tilecount": 1,
+			"tilecount": columns * rows,
 			"tileheight": this.tileheight,
 			"tilewidth": this.tilewidth,
 			"tiles": tileProperties
@@ -205,7 +207,7 @@ export class Tilemap {
 	}
 
 	blocks(column: number, row: number): boolean {
-		return this.layers.some((layer) => layer instanceof Pieces && this.tilesets.some(({ firstgid, tiles }) => tiles === BLOCKS && firstgid === layer.gidAt(column, row)));
+		return this.layers.some((layer) => layer instanceof Pieces && this.#blocking.has(layer.gidAt(column, row)));
 	}
 
 	addObjectLayer(name: string) {

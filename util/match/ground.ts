@@ -36,6 +36,11 @@ export function siteNear({ across, down, tile }: Pick<Ground, "across" | "down" 
 	return { "x": (left + size / 2) * tile * FP, "y": (top + size / 2) * tile * FP };
 }
 
+// All there is to a ground, to be sent to a worker.
+export interface PlainGround { "height": number; "tilewidth": number; "width": number; "blocked": Uint8Array }
+
+export const groundFrom = ({ blocked, height, tilewidth, width }: PlainGround) => new Ground({ "height": height, "tilewidth": tilewidth, "width": width }, (column, row) => blocked[row * width + column] === 1);
+
 export const areOpen = (ground: Ground, tiles: [number, number][]) => tiles.every(([column, row]) => ground.areaAt(column, row) !== 0);
 
 // What can be stood on by one of a shape, by the piece: each open tile has the number of the area it's in, which is what
@@ -78,6 +83,15 @@ export class Ground {
 		this.isOpen = fits === undefined
 			? (column, row) => !this.blocksAt(column, row) && !this.isBuiltOn(column, row)
 			: (column, row) => this.canStand(this.middleOf(column, row));
+	}
+
+	get plain(): PlainGround {
+		return {
+			"height": this.down,
+			"tilewidth": this.tile,
+			"width": this.across,
+			"blocked": Uint8Array.from({ "length": this.across * this.down }, (_, index) => Number(this.isWall(index % this.across, Math.floor(index / this.across))))
+		};
 	}
 
 	private get piecesAcross(): number {

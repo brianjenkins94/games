@@ -5,15 +5,17 @@ import type { DataConnection } from "peerjs";
 import { dataChannelTransport } from "@brianjenkins94/hub";
 import { watchPeerConnection } from "@brianjenkins94/observability";
 import { BaseConnectionErrorType, Peer, PeerError } from "peerjs";
+import { bridge, inParts } from "./parts";
 
 export interface Joining {
-	"link": (transport: Transport) => () => void;
+	// Someone's page has come to this one, which hosts.
+	"bring": (transport: Transport) => () => void;
 	"nameLink": (to: "guest" | "host") => string;
 	"log": Logger;
 	"metrics": MetricsReporter;
 }
 
-function join(connection: DataConnection, to: "guest" | "host", { link, nameLink, log, metrics }: Joining) {
+function join(connection: DataConnection, to: "guest" | "host", { log, metrics, nameLink }: Omit<Joining, "bring">, link: (transport: Transport) => () => void) {
 	const { peerConnection } = connection;
 	const stop = watchPeerConnection(peerConnection, {
 		"name": nameLink(to),
@@ -30,9 +32,15 @@ function join(connection: DataConnection, to: "guest" | "host", { link, nameLink
 		stop(error);
 	}
 
-	connection.once("open", function() {
-		unlink = link(dataChannelTransport(connection.dataChannel));
-	});
+	function open() {
+		unlink = link(inParts(dataChannelTransport(connection.dataChannel)));
+	}
+
+	if (connection.open) {
+		open();
+	} else {
+		connection.once("open", open);
+	}
 
 	// (PeerJS closes one that failed, and says "close" too only if it had opened)
 	connection.on("close", closed);
@@ -56,15 +64,17 @@ async function opened(peer: Peer) {
 	addEventListener("pagehide", () => { peer.destroy(); });
 }
 
-// Whoever has the match's name with PeerJS's broker is its host, and each who comes links to them. Only a guest
-// is told when the host is gone.
-export async function reach(name: string, joining: Joining): Promise<{ "hostGone"?: Promise<void> }> {
+export interface Reached { "hostGone": Promise<void>; "connect": (transport: Transport) => () => void }
+
+// Whoever has the match's name with PeerJS's broker is its host, and each player who comes has a connection of their own to
+// them. Only a guest is told when the host is gone.
+export async function reach(name: string, joining: Joining): Promise<Reached | undefined> {
 	const host = new Peer(name);
 
 	try {
 		await opened(host);
 		host.on("connection", function(connection) {
-			join(connection, "guest", joining);
+			join(connection, "guest", joining, joining.bring);
 		});
 		host.on("disconnected", function() {
 			if (!host.destroyed) {
@@ -72,7 +82,7 @@ export async function reach(name: string, joining: Joining): Promise<{ "hostGone
 			}
 		});
 
-		return {};
+		return undefined;
 	} catch (error) {
 		host.destroy();
 
@@ -86,19 +96,47 @@ export async function reach(name: string, joining: Joining): Promise<{ "hostGone
 	try {
 		await opened(guest);
 
-		const connection = guest.connect(name, { "reliable": true, "serialization": "raw" });
-
-		join(connection, "host", joining);
+		const dial = () => guest.connect(name, { "reliable": true, "serialization": "raw" });
+		const first = dial();
+		let free: DataConnection | undefined = first;
 
 		await new Promise<void>(function(resolve, reject) {
-			connection.once("open", () => { resolve(); });
-			connection.once("error", reject);
+			first.once("open", () => { resolve(); });
+			first.once("error", reject);
 			guest.once("error", reject);
 		});
 
 		return {
+			"connect": function(transport) {
+				const connection = free ?? dial();
+				// (what's said before it's open)
+				const held: unknown[] = [];
+				let stop = transport.listen((message) => { held.push(message); });
+
+				free = undefined;
+				join(connection, "host", joining, function(far) {
+					stop();
+
+					for (const message of held) {
+						far.send(message);
+					}
+
+					stop = bridge(transport, far);
+
+					return stop;
+				});
+
+				return () => {
+					stop();
+
+					// (the first says when the host is gone)
+					if (connection !== first) {
+						connection.close();
+					}
+				};
+			},
 			"hostGone": new Promise(function(resolve) {
-				connection.once("close", function() {
+				first.once("close", function() {
 					guest.destroy();
 					resolve();
 				});

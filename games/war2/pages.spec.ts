@@ -23,7 +23,7 @@ async function look(page: Page, places: number[][] = []): Promise<{ "blues": [nu
 				const { data } = copy.getImageData(0, 0, canvas.width, canvas.height);
 
 				for (let at = 0; at < data.length; at += 4) {
-					if (Math.abs(data[at] - 0x2F) + Math.abs(data[at + 1] - 0x62) + Math.abs(data[at + 2] - 0xAD) < 12) {
+					if (Math.abs(data[at] - 0x0C) + Math.abs(data[at + 1] - 0x48) + Math.abs(data[at + 2] - 0xCC) < 12) {
 						across += at / 4 % canvas.width;
 						down += Math.floor(at / 4 / canvas.width);
 						count += 1;
@@ -87,6 +87,16 @@ async function settled(page: Page): Promise<[number, number]> {
 		: settled(page);
 }
 
+const ASSET = /\/assets\/(?:war2\/)?((?:graphics|maps)\/.+\.(?:json|png))$/u;
+
+// (what stands in for Warcraft 2's own pictures and maps is what's looked for, wherever they'd come from)
+test.beforeEach(async ({ context }) => {
+	await context.route(ASSET, async (route) => route.fulfill({
+		"path": `assets/${decodeURI(ASSET.exec(route.request().url())[1])}`,
+		"headers": { "access-control-allow-origin": "*" }
+	}));
+});
+
 test("two pages play one match, at the speed its host sets", async ({ page, context }) => {
 	const room = `./?room=${crypto.randomUUID()}`;
 	const [blue, red] = [page, await context.newPage()];
@@ -114,19 +124,22 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 	let began = performance.now();
 	const [from] = await blues(blue);
 
-	await blue.waitForTimeout(1000);
+	// (where a page's drawn without a graphics card, a look at it can be most of a second old)
+	await blue.waitForTimeout(3000);
 
 	const slowly = ((await blues(blue))[0] - from) / (performance.now() - began) * 1000;
 
 	expect(slowly).toBeGreaterThan(SPEED / 8);
 	expect(slowly).toBeLessThan(SPEED / 2);
 
+	const left = to[0] - (await blues(blue))[0];
+
 	began = performance.now();
 	await speedOf(blue).selectOption("8");
 	// (a group rests in line with the tiles, so half of one off, 32 pixels, at most)
 	await expect.poll(async () => Math.abs((await blues(blue))[0] - to[0]), SOON).toBeLessThan(36);
-	// (half the time a quarter would take: a page in the editor is busy, and game.ts holds the speed itself)
-	expect(performance.now() - began).toBeLessThan(1000 * 440 / (SPEED / 4) / 2);
+	// (sooner than at a quarter: a page in the editor is busy, and game.ts holds the speed itself)
+	expect(performance.now() - began).toBeLessThan(1000 * (left - 36) / (SPEED / 4));
 
 	// paused, they move by the step
 	await blue.locator("#pause").click();
@@ -203,14 +216,14 @@ test("the right button sends units, with shift there next, and S stops them", as
 	await send(page, start);
 	await page.keyboard.up("Shift");
 
-	// there, and there, and back, at 6 pixels a tick
+	// there, and there, and back, at 6 pixels a tick (who's there first goes on first, so they're never all there)
 	for (const [to, ticks] of [
 		[across, 54],
 		[above, 32],
 		[start, 70]
 	] as const) {
 		await step(page, ticks);
-		await expect.poll(async () => near(to), SOON).toBeLessThan(60);
+		await expect.poll(async () => near(to), SOON).toBeLessThan(110);
 	}
 
 	// (20 ticks are 120 pixels of 320, and one that's stopped goes a tile on at most)
@@ -238,7 +251,7 @@ test("the right button sends units, with shift there next, and S stops them", as
 
 test("what's built and trained can be called off, by a key or a button", async ({ page }) => {
 	const choice = (says: RegExp | string) => page.locator("#choices").getByRole("button", { "name": says });
-	const site = [800, 300];
+	const site = [860, 340];
 
 	await page.goto(`./?room=${crypto.randomUUID()}`);
 	await expect(says(page)).toContainText("You're blue", SOON);
@@ -247,6 +260,14 @@ test("what's built and trained can be called off, by a key or a button", async (
 	await settled(page);
 
 	const lightThere = async () => (await look(page, [site])).light;
+	// (it's there to be chosen once the page has played what it was stepped)
+	const chooseWhatsThere = async (says: RegExp | string) => {
+		await expect(async function() {
+			await drag(page, site);
+			await expect(choice(says)).toBeVisible({ "timeout": 1000 });
+		}).toPass(SOON);
+	};
+
 	const before = await lightThere();
 
 	// a barracks is put where the pointer is, and called off as it goes up
@@ -255,8 +276,7 @@ test("what's built and trained can be called off, by a key or a button", async (
 	await drag(page, site);
 	await expect(choice("Build a barracks")).toBeVisible(SOON);
 	await step(page, 60);
-	await drag(page, site);
-	await expect(choice(/Call off the barracks 2\d% \(Esc\)/u)).toBeVisible(SOON);
+	await chooseWhatsThere(/Call off the barracks 2\d% \(Esc\)/u);
 	expect(await lightThere()).not.toEqual(before);
 	await page.keyboard.press("Escape");
 	await expect(choice("Build a barracks")).toBeVisible(SOON);
@@ -267,12 +287,13 @@ test("what's built and trained can be called off, by a key or a button", async (
 	await choice("Build a barracks").click();
 	await drag(page, site);
 	await step(page, 210);
-	await drag(page, site);
+	await chooseWhatsThere("Train an archer");
 	await choice("Train an archer").click();
 	await choice("Train a knight").click();
 	await expect(choice(/Call off/u)).toHaveCount(2);
 	await step(page, 30);
-	await expect(choice(/Call off the archer \d+%/u)).toBeVisible(SOON);
+	// (of the 70 it takes, so all of them are played)
+	await expect(choice("Call off the archer 42%")).toBeVisible(SOON);
 	await choice("Call off the archer").click();
 	await expect(choice(/Call off/u)).toHaveText(["Call off the knight 0% (Esc)"]);
 	await step(page, 100);
@@ -291,8 +312,8 @@ test("what's built and trained can be called off, by a key or a button", async (
 test("ground nobody has seen is black, and what was seen is dim", async ({ page }) => {
 	const [never, left, reached] = [
 		[60, 420],
-		[500, 420],
-		[1180, 420]
+		[600, 560],
+		[1200, 300]
 	];
 	const light = async () => (await look(page, [never, left, reached])).light;
 

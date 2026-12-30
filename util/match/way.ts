@@ -12,6 +12,7 @@ import { distance, FP } from "./simulation";
 const NEAR = 16;
 // Within this many tiles of its own place one leaves the flow field for a search of its own, so a group shares a field.
 const UP_CLOSE = 6;
+
 // How far from its end that search looks, as the way round may lead away from it.
 export const LOOKED_OVER = 8;
 
@@ -159,20 +160,35 @@ function straighten(from: Place, places: Place[], canGo: (here: Place, there: Pl
 	return way;
 }
 
+// Where a field goes to, and which areas it's over.
+export type Field = [goal: Tile, areas: number[]];
+
 // How far each tile is from a goal, worked out once back from it, over the areas a way goes through and those beside them
 // and no more of the map. From any of them, the next is the one beside it that's least far.
 class FlowField {
 	readonly goal: Tile;
 
-	private readonly areas = new Set<number>();
+	private readonly areas: Set<number>;
 	private readonly ground: Ground;
 	private costs = new Int32Array(0);
 	// (where each piece is in them)
 	private slots = new Map<number, number>();
 
-	constructor(ground: Ground, goal: Tile) {
+	constructor(ground: Ground, goal: Tile, areas: number[] = []) {
 		this.ground = ground;
 		this.goal = goal;
+		this.areas = new Set(areas);
+
+		if (areas.length > 0) {
+			this.flow();
+		}
+	}
+
+	get state(): Field {
+		return [
+			this.goal,
+			[...this.areas]
+		];
 	}
 
 	// (worked out again when someone comes from where it doesn't reach)
@@ -297,12 +313,18 @@ const isNear = ([column, row]:Tile, [x, y]:Tile) => Math.max(Math.abs(column - x
 
 // One side's ways, for its units of one shape: a flow field for distance and a search up close.
 export class Ways {
-	private readonly fields: FlowField[] = [];
+	private readonly fields: FlowField[];
 	private readonly found = new Map<string, number[] | undefined>();
 	private readonly ground: Ground;
 
-	constructor(ground: Ground) {
+	constructor(ground: Ground, fields: Field[] = []) {
 		this.ground = ground;
+		this.fields = fields.map(([goal, areas]) => new FlowField(ground, goal, areas));
+	}
+
+	// (which way one goes is by who went there before it)
+	get state(): Field[] {
+		return this.fields.map(({ state }) => state);
 	}
 
 	// (the ground isn't as it was thought to be)
@@ -474,7 +496,10 @@ export class Ways {
 							known.set(each, {
 								"open": isOpen,
 								"by": by,
-								"tight": [...deep, ...by].some((other) => gap({ ...there, "shape": shape }, other) < -SLACK * FP)
+								"tight": [
+									...deep,
+									...by
+								].some((other) => gap({ ...there, "shape": shape }, other) < -SLACK * FP)
 							});
 						}
 

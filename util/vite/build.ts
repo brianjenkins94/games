@@ -7,6 +7,12 @@ await buildApp(process.cwd(), path.resolve(import.meta.dirname, "../.."), {
 	"overrides": {
 		"plugins": [
 			polyfillNode(["path", "url"])
-		]
+		],
+		// (a worker is bundled by itself)
+		"worker": {
+			"plugins": () => [
+				polyfillNode(["path", "url"])
+			]
+		}
 	}
 });

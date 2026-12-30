@@ -16,7 +16,7 @@ const MOST_QUEUED = 16;
 const MOST = 100;
 
 // How far from a building's ground one it makes may come out, in tiles.
-export const OUT = 3;
+const OUT = 3;
 
 export interface Site extends Place { "kind": string }
 
@@ -36,14 +36,14 @@ export function nearOf(body: Body, { at, kind, up }: Life, kinds: Limits["kinds"
 	};
 }
 
-export function overlap(one: Near, other: Near, tile: number): boolean {
+function overlap(one: Near, other: Near, tile: number): boolean {
 	const reach = (one.site.size + other.site.size) / 2 * tile * FP;
 
 	return Math.abs(one.x - other.x) < reach && Math.abs(one.y - other.y) < reach;
 }
 
 // How many tiles out of a building's ground a place is.
-export function tilesOut(ground: Ground, building: Place, size: number, place: Place): number {
+function tilesOut(ground: Ground, building: Place, size: number, place: Place): number {
 	const [left, top] = tilesUnder(ground, building, size)[0];
 	const [column, row] = ground.tileAt(place);
 
@@ -62,34 +62,45 @@ function reachOf(near: Near): Standing {
 	};
 }
 
+const placed = ({ x, y }: Place) => `${String(x)} ${String(y)}`;
+
+// What it goes by between turns, besides the buildings.
+export interface Worked { "marks": Site[]; "theirs": Near[] }
+
 // What one side builds and trains. All of it's done as a turn begins or ends, when both sides know who's near.
 export class Works {
 	// What's to be marked out as this turn ends.
-	marks: Site[] = [];
+	marks: Site[];
 
 	private readonly ground: Ground;
-	private readonly keyFor: (number: number) => string;
 	private readonly kinds: Limits["kinds"];
 	private readonly march: March;
 	private readonly sees: (column: number, row: number) => boolean;
 	private readonly units: Units;
-	private others: Near[] = [];
+	private others: Near[];
 	// What saw them.
 	private eyes: Eye[] = [];
 	// The other sides' buildings that are in the ground, by where they are.
-	private readonly theirs = new Map<string, Standing>();
+	private readonly theirs: Map<string, Near>;
 
-	constructor({ ground, kinds }: Limits, units: Units, march: March, sees: (column: number, row: number) => boolean, keyFor: (number: number) => string) {
+	constructor({ ground, kinds }: Limits, units: Units, march: March, sees: (column: number, row: number) => boolean, { marks = [], theirs = [] }: Partial<Worked> = {}) {
 		this.ground = ground;
-		this.keyFor = keyFor;
 		this.kinds = kinds;
 		this.march = march;
 		this.sees = sees;
 		this.units = units;
+		this.marks = marks;
+		this.others = march.state.others;
+		this.theirs = new Map(theirs.map((building) => [placed(building), building]));
+	}
 
-		for (const building of units.buildings.filter((each) => units.life[each].up !== undefined)) {
-			march.put(this.near(building));
-		}
+	get state(): Worked {
+		return {
+			"marks": this.marks,
+			"theirs": [
+				...this.theirs.values()
+			]
+		};
 	}
 
 	near(entity: number): Near {
@@ -180,7 +191,7 @@ export class Works {
 	// (of the others' buildings, all it knows of are in the way, in sight or not)
 	startTurn(tick: number, others: Near[], theirs: Near[], eyes: Eye[]) {
 		const { units } = this;
-		const known = new Map(theirs.map((building) => [`${String(building.x)} ${String(building.y)}`, building]));
+		const known = new Map(theirs.map((building) => [placed(building), building]));
 
 		this.eyes = eyes;
 		this.others = others;
@@ -215,7 +226,8 @@ export class Works {
 		}
 	}
 
-	endTurn(tick: number) {
+	// (one that's held has nobody come out)
+	endTurn(tick: number, isHeld = false) {
 		const { marks, units } = this;
 
 		this.marks = [];
@@ -242,7 +254,7 @@ export class Works {
 
 				training.spent = Math.min(training.spent + CHECK, time);
 
-				const place = training.spent === time && units.entities.length < MOST
+				const place = training.spent === time && !isHeld && units.entities.length < MOST
 					? this.placeBy(building, kind)
 					: undefined;
 
@@ -255,7 +267,6 @@ export class Works {
 						"by": units.numberOf(building)
 					});
 
-					units.hasTrained[building] = true;
 					training.queue.shift();
 					training.spent = 0;
 
@@ -268,7 +279,7 @@ export class Works {
 	}
 
 	private make(made: Made): number {
-		return this.units.make(made, this.keyFor);
+		return this.units.make(made);
 	}
 
 	private callOff(building: number, tick: number) {
@@ -334,6 +345,6 @@ export class Works {
 }
 
 // Whether nobody's on a building's ground.
-export function isClear(site: Standing, others: Near[]): boolean {
+function isClear(site: Standing, others: Near[]): boolean {
 	return others.every((each) => each.site !== undefined || gap(each, site) >= -FOUND * FP);
 }

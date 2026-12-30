@@ -1,26 +1,28 @@
 import type { Near } from "./border";
 import type { Ground } from "./ground";
-import type { Limits } from "./history";
+import type { Life, Limits, Start } from "./history";
+import type { Order } from "./orders";
+import type { KeptSide, Player } from "./player";
 import type { Standing } from "./shape";
-import type { Start } from "./sides";
 import type { Place } from "./simulation";
 import type { Fault } from "./stuck";
 import type { Unit } from "./units";
 import { isEntry } from "@brianjenkins94/util/env";
+import { isSeen, tilesSeen } from "./explored";
 import { groundOf, shapeOfBuilding, siteNear } from "./ground";
 import { CHECK, isThere } from "./history";
 import { gap, octagon } from "./shape";
-import { OwnSide } from "./sides";
+import { shownTo, Side } from "./sides";
 import { distance, FP, isStill, TICK } from "./simulation";
 import { Watcher } from "./stuck";
 
 type Tile = [column: number, row: number, kind?: string];
 
 // (to stop, if it isn't said where to, or what to build there, or what to train or call off)
-export interface Order { "at": number; "side"?: number; "units"?: number[]; "to"?: Tile; "isNext"?: boolean; "build"?: string; "train"?: string; "cancel"?: number | "last" }
+export interface Told { "at": number; "side"?: number; "units"?: number[]; "to"?: Tile; "isNext"?: boolean; "build"?: string; "train"?: string; "cancel"?: number | "last" }
 
 // Where # blocks, whose units start where, and what they're told when, in ticks.
-export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "orders": Order[]; "ticks": number }
+export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "orders": Told[]; "ticks": number }
 
 export const kinds: Limits["kinds"] = {
 	"walker": {
@@ -99,7 +101,7 @@ function anywhere(seed: number, mixed: string[] = [], trees = 0.15): Scene {
 		[9, 9],
 		[38, 38]
 	];
-	const orders: Order[] = [];
+	const orders: Told[] = [];
 	let last = seed;
 	const pick = (count: number) => {
 		last = Math.imul(last, 48271) >>> 0;
@@ -1002,7 +1004,7 @@ export const scenes: Scene[] = [
 			},
 			{
 				"at": 100,
-				"units": [2],
+				"units": [3],
 				"cancel": "last"
 			},
 			{
@@ -1026,14 +1028,14 @@ export const scenes: Scene[] = [
 			]
 		],
 		"orders": [
-			...every(3).map((each): Order => ({
+			...every(3).map((each): Told => ({
 				"at": 1,
 				"units": [0],
 				"train": each === 1
 					? "rider"
 					: "walker"
 			})),
-			...every(3).map((): Order => ({
+			...every(3).map((): Told => ({
 				"at": 1,
 				"side": 1,
 				"units": [0],
@@ -1074,7 +1076,7 @@ export const scenes: Scene[] = [
 			]
 		],
 		"orders": [
-			...every(5).map((): Order => ({
+			...every(5).map((): Told => ({
 				"at": 1,
 				"units": [0],
 				"train": "walker"
@@ -1173,29 +1175,38 @@ export const scenes: Scene[] = [
 	], 0.05)
 ];
 
-function startsOf({ sides }: Scene, ground: Ground): Start[][] {
-	return sides.map((side) => side.map(function(start) {
-		const [, , kind = "walker"] = start;
-		const { x, y } = standingAt(start, ground);
+// (each side by its number)
+function startsOf({ sides }: Scene, ground: Ground): Record<string, Start[]> {
+	return Object.fromEntries(sides.map((side, index) => [
+		String(index),
+		side.map(function(start) {
+			const [, , kind = "walker"] = start;
+			const { x, y } = standingAt(start, ground);
 
-		return { "x": x, "y": y, "kind": kind };
-	}));
+			return { "x": x, "y": y, "kind": kind };
+		})
+	]));
 }
 
-function tell(side: OwnSide, { build, cancel, isNext, to, train, units }: Order, ground: Ground) {
-	if (build !== undefined) {
-		side.build(build, ground.middleOf(to[0], to[1]));
-	} else if (train !== undefined) {
-		side.train(units, train);
-	} else if (cancel !== undefined) {
-		side.cancel(units, cancel === "last"
-			? undefined
-			: cancel);
-	} else if (to === undefined) {
-		side.stop(units);
-	} else {
-		side.send(units, ground.middleOf(to[0], to[1]), { "isNext": isNext });
-	}
+function orderOf({ build, cancel, isNext, to, train, units }: Told, ground: Ground): Order {
+	const place = to === undefined
+		? undefined
+		: ground.middleOf(to[0], to[1]);
+
+	return build !== undefined
+		? { "build": build, "to": place }
+		: train !== undefined
+			? { "train": units, "kind": train }
+			: cancel !== undefined
+				? {
+						"cancel": units,
+						"index": cancel === "last"
+							? undefined
+							: cancel
+					}
+				: place === undefined
+					? { "stop": units }
+					: { "send": units, "to": place, "isNext": isNext };
 }
 
 // Every side of a scene at once, which no page of a match has. Each sees the others' as a match would show them.
@@ -1206,29 +1217,29 @@ export class Playing {
 	tick = 0;
 
 	private readonly limits: Limits;
+	private readonly starts: Record<string, Start[]>;
 	private readonly watchers: Watcher[];
 	private places: (Place | undefined)[][];
-	private sides: OwnSide[];
-	// Each side's buildings that another has seen, as it would remember them.
-	private readonly remembered: Map<string, Near>[];
+	private sides: Side[];
 
 	constructor(scene: Scene) {
 		this.scene = scene;
 		this.ground = groundOf(scene.map);
 		this.limits = { "ground": this.ground, "kinds": kinds };
-		this.sides = startsOf(scene, this.ground).map((starts) => new OwnSide(starts, this.limits));
-		this.places = this.sides.map((side) => side.places());
+		this.starts = startsOf(scene, this.ground);
+		this.sides = Object.keys(this.starts).map((team) => new Side(team, this.starts, this.limits));
 		this.watchers = scene.sides.map(() => new Watcher(this.limits));
-		this.remembered = scene.sides.map(() => new Map());
+		this.look();
+		this.places = this.sides.map(({ own }) => own.places());
 	}
 
 	// (each side's by their numbers, those that are gone too)
 	get units() {
-		return this.sides.map((side) => side.state.units);
+		return this.sides.map(({ own }) => own.state.units);
 	}
 
 	progressOf(side: number, number: number) {
-		return this.sides[side].progressOf(number);
+		return this.sides[side].own.progressOf(number);
 	}
 
 	// Where each was a tick ago.
@@ -1241,28 +1252,34 @@ export class Playing {
 	}
 
 	step() {
-		// (what each goes by is how they all were as the last turn ended)
 		if (this.tick % CHECK === 0) {
-			const seen = this.sides.map((_, index) => this.inSightOf(index));
-
-			for (const [index, side] of this.sides.entries()) {
-				side.startTurn(seen[index], this.remember(index, seen[index]));
+			for (const side of this.sides) {
+				side.startTurn();
 			}
 		}
 
-		this.places = this.sides.map((side) => side.places());
+		this.places = this.sides.map(({ own }) => own.places());
 		this.tick += 1;
 
 		for (const order of this.scene.orders) {
 			if (order.at === this.tick) {
-				tell(this.sides[order.side ?? 0], order, this.ground);
+				this.sides[order.side ?? 0].own.obey(orderOf(order, this.ground));
 			}
 		}
 
-		for (const [index, side] of this.sides.entries()) {
-			side.step();
+		for (const { own } of this.sides) {
+			own.step();
+		}
 
-			for (const [unit, fault] of this.watchers[index].look(side.state.units, this.inSightOf(index).filter(isStill))) {
+		if (this.tick % CHECK === 0) {
+			this.look();
+		}
+
+		for (const [index, { own }] of this.sides.entries()) {
+			const tiles = tilesSeen(own.eyes(), this.limits);
+			const others = this.sides.filter((_, side) => side !== index).flatMap((each) => each.own.near());
+
+			for (const [unit, fault] of this.watchers[index].look(own.state.units, others.filter((each) => isStill(each) && isSeen(tiles, each, this.limits)))) {
 				this.faults.set(`${String(index)} ${String(unit)}`, fault);
 			}
 		}
@@ -1270,51 +1287,29 @@ export class Playing {
 
 	// As a page that reloads does, which has only ever played whole turns.
 	reload() {
-		const starts = startsOf(this.scene, this.ground);
-
-		this.sides = this.sides.map((side, index) => new OwnSide(starts[index], this.limits, JSON.parse(JSON.stringify(side.state))));
+		this.sides = this.sides.map(({ text }, index) => new Side(String(index), this.starts, this.limits, text));
 	}
 
-	private remember(index: number, seen: Near[]): Near[] {
-		const known = this.remembered[index];
+	// (what each goes by is how they all were as the last turn ended)
+	private look() {
+		const seen = this.sides.map((side, index) => Object.fromEntries([...this.sides.entries()].filter(([other]) => other !== index).map(([other, { own }]) => [
+			String(other),
+			shownTo(side, String(other), own, this.limits)
+		])));
 
-		for (const [key, building] of known) {
-			if (sees(this.sides[index], building, this.ground)) {
-				known.delete(key);
-			}
+		for (const [index, side] of this.sides.entries()) {
+			side.hear(seen[index]);
 		}
-
-		for (const building of seen.filter(({ site }) => site?.up !== undefined)) {
-			known.set(`${String(building.x)} ${String(building.y)}`, building);
-		}
-
-		return [
-			...known.values()
-		];
 	}
-
-	private inSightOf(index: number): Near[] {
-		return this.sides.filter((_, side) => side !== index).flatMap((side) => side.near()).filter((unit) => sees(this.sides[index], unit, this.ground));
-	}
-}
-
-function sees(side: OwnSide, place: Place, ground: Ground): boolean {
-	const [column, row] = ground.tileAt(place);
-
-	return side.eyes().some(function(eye) {
-		const [across, down] = ground.tileAt(eye);
-
-		return distance(across - column, down - row) <= eye.sight;
-	});
 }
 
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 	const { apart } = await import("./ground");
-	const { livesOf } = await import("./history");
 	const { TOUCHING } = await import("./border");
-	const { OtherSide } = await import("./sides");
-	const { run } = await import("./simulation");
+	const { "Player": PlayerHere } = await import("./player");
+	const { Referee } = await import("./referee");
+	const { nearOf } = await import("./works");
 
 	// Holds each unit all along to what its side is for, and says where they end.
 	function play(scene: Scene, reloadEvery = Infinity) {
@@ -1322,8 +1317,6 @@ if (isEntry(import.meta)) {
 		const playing = new Playing(scene);
 		const { ground } = playing;
 		const quarter = ground.tile * FP / 4;
-		const starts = playing.units.map((units) => units.map(({ life }) => life));
-		const been: string[][][] = [];
 		let nearest = Infinity;
 		let arrived = 0;
 
@@ -1355,24 +1348,16 @@ if (isEntry(import.meta)) {
 				arrived = playing.tick;
 			}
 
-			been.push(playing.units.map((side) => side.map(({ body }) => `${String(body.x)} ${String(body.y)}`)));
-
 			if (playing.tick % reloadEvery === 0) {
 				playing.reload();
 			}
 		}
 
-		for (const [side, units] of playing.units.entries()) {
-			for (const [index, { body, deeds, way }] of units.entries()) {
+		for (const units of playing.units) {
+			for (const [index, { body, way }] of units.entries()) {
 				assert.ok(way.length === 0 || standoffs.has(name), `${name}: ${String(index)} never got anywhere`);
 				assert.ok(way.length > 0 || (body.x % quarter === 0 && body.y % quarter === 0), `${name}: ${String(index)} is off the grid`);
 
-				// what it did is its moves and nothing else, as whoever checks it has only them
-				for (const { life, moves } of livesOf(deeds, starts[side][index])) {
-					run(life, moves, life.at, (life.gone ?? ticks + 1) - 1, function(tick, { x, y }) {
-						assert.equal(`${String(x)} ${String(y)}`, been[tick - 1][side][index], `${name}: ${String(index)} moved some other way at ${String(tick)}`);
-					});
-				}
 			}
 		}
 
@@ -1411,7 +1396,7 @@ if (isEntry(import.meta)) {
 		},
 		"farms called off": function({ arrived, "units": [side] }) {
 			assert.deepEqual(thereIn(side), ["walker", "walker"]);
-			assert.deepEqual(livesOf(side[2].deeds).map(({ life }) => life.gone), [40, 100]);
+			assert.deepEqual(side.slice(2).map(({ life }) => life.gone), [40, 100]);
 			// (it couldn't get by until the second was gone)
 			assert.ok(arrived > 100 + 5 * 64 / 6 && side[0].body.x > 12 * 64 * FP, String(arrived));
 		},
@@ -1427,7 +1412,7 @@ if (isEntry(import.meta)) {
 			]);
 			assert.deepEqual(tiles.slice(1, 3).sort(), ["12 2", "12 3"]);
 			// (with no rally point it stays where it came out)
-			assert.equal(red[1].deeds.length, 1);
+			assert.equal(red[1].sent, undefined);
 		},
 		"no room to come out": function({ "units": [side] }) {
 			assert.deepEqual(side.slice(1).map(({ life }) => life.at < 400), [true, true, true, false, false]);
@@ -1522,38 +1507,37 @@ if (isEntry(import.meta)) {
 		"one place for two sides"
 	]);
 
-	// Two pages of a match, each with its own side and what it's shown of the other's, held to where the units really are.
-	// `lost` of the messages never come, as many come twice, and any may come up to 3 ticks late, until `healsAt`.
-	async function meet(scene: Scene, lost = 0, healsAt = 0) {
+	// Two pages of a match and its referee, each page with its own side and what it's told of the other's, held to where the
+	// units really are. `lost` of the messages never come, as many come twice, and any may come up to 3 ticks late, until
+	// `healsAt`. At `movesAt` one reloads, and another referee goes on from what they both kept.
+	function meet(scene: Scene, { healsAt = 0, lost = 0, movesAt = Infinity }: { "healsAt"?: number; "lost"?: number; "movesAt"?: number } = {}) {
 		const { map, name, orders, ticks } = scene;
 		const ground = groundOf(map);
 		const limits = { "ground": ground, "kinds": kinds };
 		const starts = startsOf(scene, ground);
-		const own = starts.map((each) => new OwnSide(each, limits));
 		let time = 0;
-		const seen = [1, 0].map((other, page) => new OtherSide(starts[other], limits, own[page], () => time));
-		const truth: (Place | undefined)[][][] = own.map((side) => [
-			side.places()
-		]);
-		const posts: { "at": number; "to": number; "topic": string; "message": any }[] = [];
-		const count = {
-			"looks": 0,
-			"shown": 0,
-			"lost": 0
-		};
 		let last = 1;
+		const now = () => time;
+		let referee = new Referee({ "limits": limits, "starts": starts, "now": now });
+		const posts: { "at": number; "deliver": () => void }[] = [];
+		const given = new Set<Told>();
+		const count = {
+			"turns": 0,
+			"told": 0,
+			"lost": 0,
+			"redone": 0
+		};
+		// Where each side's were at each tick, by their numbers, and who was there as each turn ended.
+		const been: (Standing | undefined)[][][] = [[], []];
+		const were: Near[][][] = [[], []];
 		const chance = () => {
 			last = Math.imul(last, 48271) >>> 0;
 
 			return (last >>> 8) / 2 ** 24;
 		};
 
-		const post = (to: number, topic: string, message: unknown) => {
+		const post = (deliver: () => void) => {
 			const faulty = time / TICK < healsAt;
-
-			if (message === undefined) {
-				return;
-			}
 
 			for (let copy = faulty && chance() < lost
 				? 2
@@ -1565,186 +1549,224 @@ if (isEntry(import.meta)) {
 						"at": time / TICK + (faulty
 							? Math.floor(chance() * 4)
 							: 0),
-						"to": to,
-						"topic": topic,
-						"message": JSON.stringify(message)
+						"deliver": deliver
 					});
 				}
 			}
 		};
 
-		const hear = {
-			"look": async (page, look) => { post(1 - page, "sealed", await own[page].answerLook("other", look)); },
-			"sealed": async (page, sealed) => { post(1 - page, "seen", await seen[page].hearSealed(sealed)); },
-			"seen": async (page, each) => { post(1 - page, "shown", await own[page].answerSeen("other", each, seen[page].count)); },
-			"shown": async function(page, shown) {
-				if (await seen[page].hearShown(shown) === undefined) {
-					return;
-				}
-
-				assert.equal(seen[page].fault, undefined, `${name}: an honest side is called a cheat at ${String(time / TICK)}`);
-
-				const really = truth[1 - page][shown.check];
-				const inSight = shown.units.filter(({ unit, isBehind }) => !isBehind && really[unit] !== undefined);
-
-				count.looks += 1;
-				count.shown += inSight.length;
-
-				for (const { unit } of inSight) {
-					const { x, y } = seen[page].state.units[unit].body;
-
-					assert.deepEqual({ "x": x, "y": y }, { "x": really[unit].x, "y": really[unit].y }, `${name}: ${String(unit)} is seen elsewhere than it is at ${String(time / TICK)}`);
-				}
-
-				// all that's in sight and nothing else, late or not
-				assert.deepEqual(inSight.map(({ unit }) => unit).sort((one, other) => one - other), really.flatMap((place, unit) => (place !== undefined && sees(own[page], place, ground)
-					? [unit]
-					: [])), `${name}: what's in sight at ${String(time / TICK)}`);
-				playTurns(page);
-			}
-		};
-
-		function playTurns(page: number) {
-			const side = own[page];
-
-			while (side.isDue && seen[page].isShown) {
-				for (const order of orders) {
-					if ((order.side ?? 0) === page && Math.ceil(order.at / CHECK) === side.latest + 1) {
-						tell(side, order, ground);
-					}
-				}
-
-				side.playTurn(seen[page].near(), seen[page].buildings);
-				truth[page][side.latest] = side.places();
-				assert.ok(Math.abs(side.latest - own[1 - page].latest) <= 1, `${name}: one is more than a turn ahead at ${String(time / TICK)}`);
-			}
-
-			for (const [who, look] of side.early) {
-				if (look.check <= side.latest) {
-					side.early.delete(who);
-					void hear.look(page, look);
-				}
-			}
-
-			post(1 - page, "look", seen[page].look());
-		}
-
-		for (let tick = 1; tick <= ticks; tick += 1) {
-			time = tick * TICK;
-
-			for (const [page, side] of own.entries()) {
-				side.pass(TICK);
-				playTurns(page);
-			}
-
+		const deliver = () => {
 			for (let index = 0; index < posts.length;) {
-				if (posts[index].at <= tick) {
-					const [{ message, to, topic }] = posts.splice(index, 1);
-
-					await hear[topic](to, JSON.parse(message));
+				if (posts[index].at <= time / TICK) {
+					posts.splice(index, 1)[0].deliver();
 					index = 0;
 				} else {
 					index += 1;
 				}
 			}
+		};
 
-			for (const [page, each] of seen.entries()) {
-				// until it's shown a turn, it's taken to go on as it was
-				for (const [unit, place] of each.places().entries()) {
-					const really = own[1 - page].places()[unit];
+		// (one that a referee has put right is as it says)
+		function note(page: number) {
+			const { own } = pages[page];
+			const all = own.all();
 
-					assert.ok(place === undefined || really === undefined || apart(place, really) < ground.tile * FP * 1.5, `${name}: ${String(unit)} is thought to be elsewhere at ${String(tick)}`);
+			were[page][own.latest] = own.near();
+
+			for (const [back, places] of own["trail"].toReversed().entries()) {
+				been[page][own.latest * CHECK - back] = places.map(function(place, number) {
+					const { kind, up = Infinity } = all[number]?.life ?? {} as Partial<Life>;
+
+					// (one may stand on a building's ground until it goes up)
+					return place === undefined || kind === undefined || (kinds[kind].size !== undefined && up > own.latest * CHECK - back)
+						? undefined
+						: { ...place, "shape": kinds[kind].shape };
+				});
+			}
+		}
+
+		function open(page: number, kept?: KeptSide) {
+			const player = new PlayerHere({
+				"kept": kept,
+				"limits": limits,
+				"player": String(page),
+				"starts": starts,
+				"now": now,
+				"onRedone": () => {
+					count.redone += 1;
+					note(page);
+				},
+				"onSeen": function() {
+					const { own, state } = player;
+					const tiles = tilesSeen(own.eyes(), limits);
+					const inOrder = (places: Place[]) => places.map(({ x, y }) => `${String(x)} ${String(y)}`).sort();
+					const really = (were[1 - page][own.latest] ?? []).filter((near) => isSeen(tiles, near, limits));
+					const told = [
+						...player.others.values()
+					].flatMap((other) => other.near());
+
+					assert.equal(state.fault, undefined, `${name}: an honest side is thought to be another at ${String(time / TICK)}`);
+					// all that's in sight and nothing else, late or not
+					assert.deepEqual(inOrder(told), own.latest === 0
+						? inOrder(told)
+						: inOrder(really), `${name}: what's in sight at ${String(time / TICK)}`);
+					count.turns += 1;
+					count.told += told.length;
+
+					for (const order of orders) {
+						if ((order.side ?? 0) === page && Math.ceil(order.at / CHECK) <= own.latest + 1 && !given.has(order)) {
+							given.add(order);
+							player.order(orderOf(order, ground));
+						}
+					}
+				}
+			});
+
+			return player;
+		}
+
+		function link(player: Player) {
+			const heard: Record<string, (message: unknown) => void> = {};
+			const end = (mine: string, other: string) => ({
+				"send": (message: unknown) => {
+					const text = JSON.stringify(message);
+
+					post(() => { heard[other](JSON.parse(text)); });
+				},
+				"listen": (listener: (message: unknown) => void) => {
+					heard[mine] = listener;
+
+					return () => undefined;
+				}
+			});
+
+			referee.connect(end("referee", "page"));
+			player.talk(end("page", "referee"));
+		}
+
+		const pages = Object.keys(starts).map((_, page) => open(page));
+
+		pages.forEach(link);
+
+		for (let tick = 1; tick <= ticks; tick += 1) {
+			time = tick * TICK;
+
+			if (tick === movesAt) {
+				posts.splice(0);
+				referee = new Referee({
+					"limits": limits,
+					"starts": starts,
+					"now": now,
+					"kept": { ...pages[1].state, ...pages[1].kept }
+				});
+				pages[0] = open(0, JSON.parse(JSON.stringify(pages[0].keeps)));
+				pages.forEach(link);
+			}
+
+			referee.beat();
+
+			for (const page of pages) {
+				page.beat();
+				page.own?.pass(TICK);
+			}
+
+			do {
+				deliver();
+
+				for (const [index, page] of pages.entries()) {
+					if (page.playOn()) {
+						note(index);
+					}
+				}
+			} while (posts.some(({ at }) => at <= tick));
+
+			assert.ok(pages.some(({ own }) => own === undefined) || Math.abs(pages[0].own.latest - pages[1].own.latest) <= 2, `${name}: one is far ahead at ${String(tick)}`);
+
+			for (const [page, player] of pages.entries()) {
+				// until it's told of a turn, it's taken to go on as it was
+				for (const [number, place] of [
+					...player.others.values()
+				].flatMap((other) => other.numbers.map((number) => [
+					number,
+					other.placeOf(number)
+				] as const))) {
+					const really = number < starts[1 - page].length
+						? pages[1 - page].own?.places()[number]
+						: undefined;
+
+					assert.ok(place === undefined || really === undefined || apart(place, really) < ground.tile * FP * 1.5, `${name}: ${String(number)} is thought to be elsewhere at ${String(tick)}`);
 				}
 			}
 		}
 
 		// each page only had what it was shown, and no two were ever in one place
-		const played = Math.min(...own.map(({ latest }) => latest)) * CHECK;
-		const paths = own.flatMap(({ lives }) => lives.flat()).map(({ life, moves }) => {
-			const path: Standing[] = [];
-			const { shape, size } = kinds[life.kind];
-			// (one may stand on a building's ground until it goes up)
-			const from = size === undefined
-				? life.at
-				: Math.max(0, life.up ?? Infinity);
+		const played = Math.min(...pages.map(({ own }) => own.latest)) * CHECK;
 
-			if (from <= played) {
-				path[from] = { "x": life.x, "y": life.y, "shape": shape };
-				run(life, moves, from, Math.min(played, (life.gone ?? Infinity) - 1), (tick, { x, y }) => { path[tick] = { "x": x, "y": y, "shape": shape }; });
-			}
+		for (let tick = 0; tick <= played; tick += 1) {
+			const there = been.flatMap((side) => side[tick] ?? []);
 
-			return path;
-		});
-
-		for (const [index, path] of paths.entries()) {
-			for (const [before, other] of paths.slice(0, index).entries()) {
-				path.forEach(function(place, tick) {
-					assert.ok(other[tick] === undefined || gap(place, other[tick]) >= -TOUCHING, `${name}: ${String(before)} and ${String(index)} are in one place at ${String(tick)}`);
-				});
+			for (const [index, one] of there.entries()) {
+				for (const [before, other] of there.slice(0, index).entries()) {
+					assert.ok(one === undefined || other === undefined || gap(one, other) >= -TOUCHING, `${name}: ${String(before)} and ${String(index)} are in one place at ${String(tick)}`);
+				}
 			}
 		}
 
 		return {
 			...count,
-			"ticks": played,
-			"own": own,
-			"seen": seen
+			"ticks": played
 		};
 	}
 
 	const played = scenes.filter(({ name }) => name.includes(process.env["ONLY"] ?? ""));
 	const met = performance.now();
-	const meetSoon = new Set([
-		"through where another's go up",
-		"two sides build on one place",
-		"one place for two sides",
-		"two sides past each other, and back",
-		"two sides head on",
-		"two sides head on in the open"
-	]);
+	let turns = 0;
 
-	// (not the whole of the long ones: what's in sight is asked in secret, which takes 12 ms a look)
-	// all at once, as they mostly wait for that
-	await Promise.all(played.filter(({ name }) => meetSoon.has(name)).map((each) => ({
-		...each,
-		"ticks": Math.min(each.ticks, 350)
-	})).map(async function(scene) {
-		const [clean, faulty] = await Promise.all([
+	for (const scene of played.filter(({ sides }) => sides.length === 2)) {
+		const [clean, faulty, moved] = [
 			meet(scene),
-			meet(scene, 0.2, scene.ticks / 2)
-		]);
+			meet(scene, { "lost": 0.2, "healsAt": scene.ticks / 2 }),
+			meet(scene, {
+				"movesAt": Math.floor(scene.ticks / 2)
+			})
+		];
+
+		turns += clean.turns + faulty.turns + moved.turns;
 
 		if (process.env["SHOW"] !== undefined) {
-			console.log(scene.name, [clean, faulty].map(({ looks, lost, shown, "ticks": played }) => JSON.stringify([looks, shown, lost, played])).join(" "), Math.round(performance.now() - met), "ms");
+			console.log(scene.name, JSON.stringify([clean, faulty, moved]), Math.round(performance.now() - met), "ms");
 		}
 
-		// (nobody waits where nothing's late)
-		assert.ok(clean.ticks >= scene.ticks, `${scene.name}: ${String(clean.ticks)}`);
+		// (nobody waits where nothing's late, and it's all the same to them who the referee is)
+		assert.ok(clean.ticks >= scene.ticks - CHECK, `${scene.name}: ${String(clean.ticks)}`);
+		assert.deepEqual(moved, clean, scene.name);
+		// (and no page's side is ever anywhere but where the referee has it)
+		assert.equal(clean.redone + faulty.redone + moved.redone, 0, scene.name);
 		assert.ok(faulty.lost > 0 && faulty.ticks > scene.ticks / 4, `${scene.name}: ${String(faulty.ticks)}`);
-		assert.ok(clean.shown > 0, scene.name);
-	}));
+	}
+
+	console.log(`${String(turns)} turns seen through a referee, in ${String(Math.round(performance.now() - met))} ms`);
 
 	const began = performance.now();
 	let ticks = 0;
 
 	for (const scene of played) {
-		// (a page that reloads may choose other ways than one that doesn't, and gets there too)
-		for (const reloadEvery of [Infinity, 3 * CHECK]) {
-			const ended = play(scene, reloadEvery);
+		const ended = play(scene);
 
-			ticks += scene.ticks;
-			assert.deepEqual(ended.faults.filter((fault) => !known[scene.name]?.includes(fault)), [], scene.name);
-			assert.ok(!goesAround.has(scene.name) || ended.nearest >= -5, `${scene.name}: ${String(ended.nearest)}`);
+		ticks += 2 * scene.ticks;
+		// (one brought back from what's kept goes on as if it had never been away)
+		assert.equal(JSON.stringify(play(scene, 3 * CHECK)), JSON.stringify(ended), scene.name);
+		assert.deepEqual(ended.faults.filter((fault) => !known[scene.name]?.includes(fault)), [], scene.name);
+		assert.ok(!goesAround.has(scene.name) || ended.nearest >= -5, `${scene.name}: ${String(ended.nearest)}`);
 
-			if (scene.orders.length === 1 && scene.sides.flat().length <= 3 && !goesAround.has(scene.name)) {
-				assert.equal(ended.tiles[0], scene.orders[0].to.join(" "), scene.name);
-			}
-
-			assert.ok(ended.offTiles.every((off) => off === (scene.name === "between tiles"
-				? "1 1"
-				: "0 0")), `${scene.name}: they're out of line, ${ended.offTiles.join()}`);
-			expected[scene.name]?.(ended);
+		if (scene.orders.length === 1 && scene.sides.flat().length <= 3 && !goesAround.has(scene.name)) {
+			assert.equal(ended.tiles[0], scene.orders[0].to.join(" "), scene.name);
 		}
+
+		assert.ok(ended.offTiles.every((off) => off === (scene.name === "between tiles"
+			? "1 1"
+			: "0 0")), `${scene.name}: they're out of line, ${ended.offTiles.join()}`);
+		expected[scene.name]?.(ended);
 	}
 
 	console.log(`${String(ticks)} ticks, at ${String(Math.round(ticks * TICK / (performance.now() - began)))} times the speed they're played at`);

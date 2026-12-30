@@ -1,4 +1,6 @@
 import type { GameModule } from "./scene";
+import * as url from "node:url";
+import * as fs from "@brianjenkins94/util/fs";
 
 // Imported before a game's tests, so Phaser loads in Node, where it plays without drawing.
 const nothing = () => undefined;
@@ -45,7 +47,15 @@ class LoadedImage {
 		return "";
 	}
 
-	set src(_: string) {
+	// (a sheet is cut up by how big it is, which a PNG says at its start)
+	set src(address: string) {
+		if (address.endsWith(".png")) {
+			const start = fs.readFileSync(url.fileURLToPath(address), { "encoding": null });
+
+			this.width = start.readUInt32BE(16);
+			this.height = start.readUInt32BE(20);
+		}
+
 		setTimeout(() => {
 			this.onload();
 		});

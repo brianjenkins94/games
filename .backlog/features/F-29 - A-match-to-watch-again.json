@@ -1,6 +1,6 @@
 {
   "title": "A match to watch again",
-  "why": "Once a match is over, its players watch the whole of it, both sides, from start to end (the user, 2026-12-30). The referee has all that was done since the start (F-31), so it sends that to whoever asks once the match is over. Nothing says a match is over yet (F-8).",
+  "why": "Once a match is over, its players watch the whole of it, both sides, from start to end (the user, 2026-12-30). What everyone ordered and when is the whole of it, 3 KB or so a minute, as the same orders always come to the same match (F-31). The referee hears every order and keeps none past its turn yet. Another referee would need those from before it came. Nothing says a match is over yet (F-8).",
   "parent": "F-3",
   "needs": [
     "F-31"

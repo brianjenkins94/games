@@ -5,6 +5,7 @@ import type { Box } from "./nearby";
 import type { Shape, Standing } from "./shape";
 import type { Body, Move, Place } from "./simulation";
 import type { Leg, Units } from "./units";
+import type { Field } from "./way";
 import { bordersOf, isWithin, mostIn, TOUCHING } from "./border";
 import { apart } from "./ground";
 import { CHECK } from "./history";
@@ -51,6 +52,9 @@ interface Lane { "places": Place[]; "box": Box; "rank": number; "shape": Shape }
 // What's its own of the ground between it and the other sides', this turn, from where it began it.
 interface Part { "from": Place; "borders": Border[] }
 
+// What it goes by between turns, besides the units.
+export interface Marched { "last": string; "others": Near[]; "ways": Record<string, Field[]> }
+
 // One side's units, of which no two are ever in one place. Whoever checks one has only its moves, so why it stopped or
 // went around is nobody else's to know.
 export class March {
@@ -59,9 +63,10 @@ export class March {
 	private readonly units: Units;
 	// (by the shape they're for)
 	private readonly ways = new Map<Ground, Ways>();
-	private last = "";
+	// Who was sent where last.
+	private last: string;
 	// Those of the other sides, and their buildings, as the turn began.
-	private others: Near[] = [];
+	private others: Near[];
 	private othersNearby = new Nearby<Near>();
 	private theirBuildings = new Nearby<Near>();
 	private parts = new Map<number, Part>();
@@ -70,18 +75,49 @@ export class March {
 	private readonly furthest: number;
 	private readonly widestBuilding: number;
 
-	constructor({ ground, kinds }: Limits, units: Units) {
+	constructor({ ground, kinds }: Limits, units: Units, { last = "", others = [], ways = {} }: Partial<Marched> = {}) {
+		this.last = last;
+		this.know(others);
 		this.ground = ground;
 		this.kinds = kinds;
 		this.units = units;
 		[this.widest, this.widestBuilding] = [false, true].map((isBuilding) => Math.max(0, ...Object.values(kinds).filter(({ size }) => (size !== undefined) === isBuilding).map(({ shape }) => Math.max(shape.w, shape.h))));
 		this.furthest = Math.max(...Object.values(kinds).map(mostIn));
+
+		for (const [shape, fields] of Object.entries(ways)) {
+			const fits = ground.fitting(Object.values(kinds).find((kind) => named(kind.shape) === shape).shape);
+
+			this.ways.set(fits, new Ways(fits, fields));
+		}
+	}
+
+	get state(): Marched {
+		return {
+			"last": this.last,
+			"others": this.others,
+			"ways": Object.fromEntries([...this.ways].map(([{ shape }, ways]) => [named(shape), ways.state]))
+		};
 	}
 
 	// What's in sight of the others' as a turn begins is all it goes by until the next.
 	startTurn(others: Near[]) {
 		const { units } = this;
 
+		for (const unit of units.entities) {
+			units.moves[unit] = [];
+		}
+
+		this.know(others);
+		this.parts = new Map(units.entities.map((unit) => [
+			unit,
+			{
+				"from": units.placeOf(unit),
+				"borders": this.bordersOf(unit)
+			}
+		]));
+	}
+
+	private know(others: Near[]) {
 		this.others = others;
 		this.othersNearby = new Nearby();
 		this.theirBuildings = new Nearby();
@@ -91,14 +127,6 @@ export class March {
 				? this.othersNearby
 				: this.theirBuildings).put(other, other);
 		}
-
-		this.parts = new Map(units.entities.map((unit) => [
-			unit,
-			{
-				"from": units.placeOf(unit),
-				"borders": this.bordersOf(unit)
-			}
-		]));
 	}
 
 	// Together they keep the shape they're in, at the pace of the slowest. From far apart, or sent to the same place again,
@@ -144,7 +172,7 @@ export class March {
 			{
 				"to": to,
 				"order": order,
-				"speed": speed ?? (isSpread
+				"speed": Math.min(speed ?? Infinity, isSpread || speed !== undefined
 					? this.kindOf(unit).speed
 					: pace)
 			}
@@ -1056,7 +1084,7 @@ export class March {
 	private go(unit: number, tick: number, lanes: Lane[]): boolean {
 		const { units } = this;
 		const part = this.parts.get(unit);
-		const deeds = units.history.deeds[unit];
+		const moves = units.moves[unit];
 		const body = units.bodyOf(unit);
 		const { move, x, y } = body;
 		const { next, sent, wanted } = this.stepOf(unit, tick);
@@ -1071,7 +1099,7 @@ export class March {
 			if (move?.speed !== 0 || move.x !== sent.x || move.y !== sent.y) {
 				const waits = { ...sent, "at": tick, "speed": 0 };
 
-				deeds.push(waits);
+				moves.push(waits);
 				units.move[unit] = waits;
 			}
 
@@ -1083,7 +1111,7 @@ export class March {
 		}
 
 		if (sent !== move && (units.isGoing(unit) || move !== undefined)) {
-			deeds.push(sent);
+			moves.push(sent);
 		}
 
 		units.setBody(unit, next);
@@ -1095,6 +1123,8 @@ export class March {
 		return false;
 	}
 }
+
+const named = ({ d, h, w }: Shape) => [w, h, d].join(" ");
 
 function putLane(lanes: Nearby<Lane>, lane: Lane) {
 	lanes.put(lane, lane.places[0]);

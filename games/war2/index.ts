@@ -5,6 +5,7 @@ import { createScene } from "../../util/phaser/scene";
 import { showChoices } from "./choices";
 import { control, showControls } from "./controls";
 import * as game from "./game";
+import { isDrawn } from "./levels";
 
 const PUBLISHED = "https://brianjenkins94.github.io/games/war2/";
 
@@ -30,13 +31,15 @@ function showStatus(match: Match) {
 	}
 
 	if (fault !== undefined) {
-		status.textContent = `Someone's cheating: ${fault}`;
+		status.textContent = `The match goes on, but ${fault}`;
 	}
 
 	invitation.hidden = code === undefined;
 
 	if (code !== undefined) {
-		invitation.value = `${PUBLISHED}?match=${code}`;
+		invitation.value = `${PUBLISHED}?match=${code}${isDrawn
+			? "&map=field"
+			: ""}`;
 	}
 }
 

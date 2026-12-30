@@ -1,10 +1,20 @@
 {
   "title": "How a match begins",
-  "why": "Each side starts at its own place on the map with a finished hall and two workers, far from the other. Pre-cut's map said where each of up to eight could start, and its sides took turns being human and orc. Now two rows of four stand 15 tiles apart in the middle of the map.",
+  "why": "Each side starts at its own place on the map with a finished hall, two workers, and four to fight, on the nearest open tiles below it (rules.ts's `thingsAtStart`), far from the other. Pre-cut's did (games/war2/src/sim/setup.ts there), with its units at random around the hall, and two footmen for the four. A level says where the starts are. War2 plays the map pre-cut opened on, Plains of snow, 128 by 128 tiles for eight players (levels/plains.ts), from the assets repository (F-19), with which of its tiles block from pre-cut's table (levels/terrain.json). Its sides take the first start and the one furthest from it that can be walked to, where pre-cut's took the first two, 26 tiles apart. The drawn map (levels/field/) has two, 60 tiles apart. It's played by `?map=field`, and where only what stands in for Plains of snow is had (F-19), as in the editor. An invitation says which it's to. Each map's matches are its own.",
   "parent": "F-4",
   "needs": [
     "F-11",
     "F-12",
     "F-19"
+  ],
+  "questions": [
+    {
+      "id": "mines",
+      "text": "The original's maps say where gold mines, critters and some players' first units are, and none of that is on ours. The mines come with F-10."
+    },
+    {
+      "id": "maps",
+      "text": "Pre-cut could play any of the 128 maps by its address (`?map=`), for up to eight, with a season's buildings where it had them and summer's where it didn't. Ours plays one, for two."
+    }
   ]
 }

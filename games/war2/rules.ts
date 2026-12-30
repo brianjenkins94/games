@@ -1,4 +1,5 @@
 import type { Kind } from "../../util/match/history";
+import type { Level } from "./levels";
 import Phaser from "phaser";
 import { myTeam, progressOf, seenAt, siteAt } from "../../util/match";
 import { shapeOfBuilding } from "../../util/match/ground";
@@ -27,6 +28,12 @@ export const kinds = {
 		"shape": octagon(64),
 		"time": 4.5
 	},
+	"peasant": {
+		"speed": 120,
+		"sight": 4,
+		"shape": octagon(64),
+		"time": 2.25
+	},
 	"farm": {
 		"speed": 0,
 		"sight": 4,
@@ -41,21 +48,38 @@ export const kinds = {
 		"shape": shapeOfBuilding(3),
 		"time": 10,
 		"trains": ["footman", "archer", "knight"]
+	},
+	"hall": {
+		"speed": 0,
+		"sight": 5,
+		"size": 4,
+		"shape": shapeOfBuilding(4),
+		"time": 12.75,
+		"trains": ["peasant"]
 	}
 } satisfies Record<string, Kind>;
 
-const KEYS = {
-	"footman": "F",
-	"archer": "A",
-	"knight": "K",
-	"farm": "F",
-	"barracks": "B"
+// What each people calls its own, where that isn't its kind.
+const NAMES = {
+	"blue": { "hall": "town hall" },
+	"red": {
+		"footman": "grunt",
+		"archer": "axethrower",
+		"knight": "ogre",
+		"peasant": "peon",
+		"farm": "pig farm",
+		"hall": "great hall"
+	}
 };
+
+const nameOf = (scene, kind: string): string => NAMES[myTeam(scene)]?.[kind] ?? kind;
+const keyOf = (scene, kind: string) => nameOf(scene, kind)[0].toUpperCase();
 
 // The ground nobody on a player's side sees now, and what they never have, from 0 up to 1.
 const DIM = 0.5;
 const UNSEEN = 1;
 
+const TILE = 64;
 const TAP = 8;
 const [LEFT, RIGHT] = [0, 2];
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
@@ -76,13 +100,50 @@ export function dragged(scene, pointer) {
 	);
 }
 
+const HALL = kinds.hall.size;
+const FIRST = [
+	"footman",
+	"footman",
+	"archer",
+	"knight",
+	"peasant",
+	"peasant"
+];
+
+// A match opens with a finished hall where a team starts, two workers, and a few to fight, each on the nearest open tile below
+// it, with room to go between them.
+export function thingsAtStart({ tilemap }: Pick<Level, "tilemap">, [column, row]: [number, number]): { "kind": string; "x": number; "y": number }[] {
+	const { height, width } = tilemap;
+	const [left, top] = [
+		[column, width],
+		[row, height]
+	].map(([at, most]) => Math.min(Math.max(at - HALL / 2, 0), most - HALL));
+	const [middle, below] = [left + HALL / 2, top + HALL + 1];
+	const near = Array.from({ "length": 16 * 16 }, (_, index) => [middle - 8 + index % 16, below - 8 + Math.floor(index / 16)]).filter(([x, y]) => (x + y) % 2 === 0
+		&& x >= 0 && y >= 0 && x < width && y < height
+		&& (x < left || y < top || x >= left + HALL || y >= top + HALL)
+		&& !tilemap.blocks(x, y)).sort((one, other) => Math.hypot(one[0] - middle, one[1] - below) - Math.hypot(other[0] - middle, other[1] - below));
+
+	return [
+		...FIRST.map((kind, index) => ({ "kind": kind, "x": (near[index][0] + 0.5) * TILE, "y": (near[index][1] + 0.5) * TILE })),
+		{ "kind": "hall", "x": middle * TILE, "y": (top + HALL / 2) * TILE }
+	];
+}
+
 export const isBuilding = (thing) => kinds[thing.getData("kind")].size !== undefined;
+
+// The ground it takes up, however big its picture is.
+export function roomOf(thing) {
+	const wide = (kinds[thing.getData("kind")].size ?? 1) * TILE;
+
+	return new Phaser.Geom.Rectangle(thing.x - wide / 2, thing.y - wide / 2, wide, wide);
+}
 
 // Units, all that are in the box, or one building where there are none.
 function chooseUnits(scene, pointer) {
 	const box = dragged(scene, pointer);
 	const mine = scene.query(myTeam(scene));
-	const inBox = mine.filter((unit) => Phaser.Geom.Intersects.RectangleToRectangle(unit.getBounds(), box));
+	const inBox = mine.filter((unit) => Phaser.Geom.Intersects.RectangleToRectangle(roomOf(unit), box));
 	const units = inBox.filter((unit) => !isBuilding(unit));
 	const chosen = units.length > 0
 		? units
@@ -148,7 +209,7 @@ export function choicesOf(scene): Choice[] {
 		return [
 			{
 				"key": "Escape",
-				"says": `Don't build ${named(kind)}`,
+				"says": `Don't build ${named(nameOf(scene, kind))}`,
 				"choose": () => { placing.delete(scene); }
 			}
 		];
@@ -158,8 +219,8 @@ export function choicesOf(scene): Choice[] {
 
 	if (building === undefined) {
 		return Object.keys(kinds).filter((each) => kinds[each].size !== undefined).map((each) => ({
-			"key": KEYS[each],
-			"says": `Build ${named(each)}`,
+			"key": keyOf(scene, each),
+			"says": `Build ${named(nameOf(scene, each))}`,
 			"choose": () => { placing.set(scene, each); }
 		}));
 	}
@@ -170,7 +231,7 @@ export function choicesOf(scene): Choice[] {
 		return [
 			{
 				"key": "Escape",
-				"says": `Call off the ${building.getData("kind")}`,
+				"says": `Call off the ${nameOf(scene, building.getData("kind"))}`,
 				"part": percent(part),
 				"choose": () => { cancel(building); }
 			}
@@ -179,8 +240,8 @@ export function choicesOf(scene): Choice[] {
 
 	return [
 		...(kinds[building.getData("kind")].trains ?? []).map((each) => ({
-			"key": KEYS[each],
-			"says": `Train ${named(each)}`,
+			"key": keyOf(scene, each),
+			"says": `Train ${named(nameOf(scene, each))}`,
 			"choose": () => { train(building, each); }
 		})),
 		// (the last is by the key)
@@ -188,7 +249,7 @@ export function choicesOf(scene): Choice[] {
 			"key": index === queue.length - 1
 				? "Escape"
 				: undefined,
-			"says": `Call off the ${each}`,
+			"says": `Call off the ${nameOf(scene, each)}`,
 			"part": index === 0
 				? percent(made)
 				: undefined,
@@ -203,7 +264,7 @@ export function pressKey(scene, key: string) {
 
 function isTapOnGround(scene, pointer) {
 	const box = dragged(scene, pointer);
-	const isOnUnit = scene.query(myTeam(scene)).some((unit) => unit.getBounds().contains(box.x, box.y));
+	const isOnUnit = scene.query(myTeam(scene)).some((unit) => roomOf(unit).contains(box.x, box.y));
 
 	return !isOnUnit && box.width <= TAP && box.height <= TAP;
 }
