@@ -15,14 +15,17 @@ export function togglePathing(scene) {
 }
 
 function drawLines({ height, scrollX, scrollY, width }, pen, every: number, alpha: number) {
+	// (down the middle of a pixel of the screen's, or one between two isn't drawn)
+	const onPixel = (at: number, scroll: number) => Math.round(at - scroll) + 0.5 + scroll;
+
 	pen.lineStyle(1, LINE, alpha);
 
 	for (let x = Math.ceil(scrollX / every) * every; x <= scrollX + width; x += every) {
-		pen.lineBetween(x, scrollY, x, scrollY + height);
+		pen.lineBetween(onPixel(x, scrollX), scrollY, onPixel(x, scrollX), scrollY + height);
 	}
 
 	for (let y = Math.ceil(scrollY / every) * every; y <= scrollY + height; y += every) {
-		pen.lineBetween(scrollX, y, scrollX + width, y);
+		pen.lineBetween(scrollX, onPixel(y, scrollY), scrollX + width, onPixel(y, scrollY));
 	}
 }
 

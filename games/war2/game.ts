@@ -25,6 +25,9 @@ export const limits = {
 
 const [FREE, TAKEN, MARKED, CHOSEN] = [0x63D471, 0xE0604F, 0xF7F3E8, 0x00FF00];
 
+// (a line a pixel wide isn't drawn at all where it falls between two)
+const THIN = 1.5;
+
 const pens = new WeakMap<object>();
 
 // One that's built or trained, which goes where the match has it.
@@ -83,7 +86,7 @@ function drawChosen(scene) {
 	for (const unit of teams.flatMap((team) => scene.query(team)).filter((each) => each.getData("chosen"))) {
 		const { rally } = progressOf(unit) ?? {};
 
-		pen.lineStyle(1, CHOSEN).strokeRectShape(roomOf(unit));
+		pen.lineStyle(THIN, CHOSEN).strokeRectShape(roomOf(unit));
 
 		if (rally !== undefined) {
 			pen.lineBetween(unit.x, unit.y, rally.x, rally.y).strokeCircle(rally.x, rally.y, 6);
@@ -91,7 +94,7 @@ function drawChosen(scene) {
 	}
 
 	if (pointer.primaryDown && siteUnderPointer(scene) === undefined) {
-		pen.lineStyle(1, CHOSEN).strokeRectShape(dragged(scene, pointer));
+		pen.lineStyle(THIN, CHOSEN).strokeRectShape(dragged(scene, pointer));
 	}
 }
 
