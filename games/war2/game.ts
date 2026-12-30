@@ -3,7 +3,7 @@ import { keepMoving } from "../../util/match";
 import { Ground } from "../../util/match/ground";
 import { load } from "../../util/phaser/Tilemap";
 import { field } from "./levels/field";
-import { dragged, followPointer, lookAtUnits, moveView, SIGHT, SPEED } from "./rules";
+import { dragged, followPointer, kinds, lookAtUnits, moveView } from "./rules";
 
 export const name = "war2";
 
@@ -12,8 +12,7 @@ export const teams = ["blue", "red"];
 // What a player's units are held to by the others'.
 export const limits = {
 	"ground": new Ground(field, (column, row) => field.blocks(column, row)),
-	"sight": SIGHT,
-	"speed": SPEED
+	"kinds": kinds
 };
 
 const VIEW = { "width": 1280, "height": 704 };
@@ -163,8 +162,32 @@ if (isEntry(import.meta)) {
 	third.close();
 
 	// what makes no sense is let by
-	for (const message of [undefined, null, 42, "x", {}, { "from": "second", "to": "first" }, { "from": "second", "to": "first", "message": { "seals": 1 } }, { "from": "second", "to": "first", "message": { "look": "x" } }]) {
-		for (const topic of ["here", "look", "sealed", "seats", "seen", "shown"]) {
+	for (const message of [
+		undefined,
+		null,
+		42,
+		"x",
+		{},
+		{ "from": "second", "to": "first" },
+		{
+			"from": "second",
+			"to": "first",
+			"message": { "seals": 1 }
+		},
+		{
+			"from": "second",
+			"to": "first",
+			"message": { "look": "x" }
+		}
+	]) {
+		for (const topic of [
+			"here",
+			"look",
+			"sealed",
+			"seats",
+			"seen",
+			"shown"
+		]) {
 			second.hub.publish(`app.${name}.${topic}`, message);
 		}
 	}
@@ -200,7 +223,7 @@ if (isEntry(import.meta)) {
 	tap(first, near);
 	await there(first, "blue", near);
 	await there(second, "blue", near);
-	assert.ok(performance.now() - began < 1000 * Math.hypot(near[0] - behind[0], near[1] - behind[1]) / SPEED / 2);
+	assert.ok(performance.now() - began < 1000 * Math.hypot(near[0] - behind[0], near[1] - behind[1]) / kinds.footman.speed / 2);
 	assert.equal(places(second, "blue").length, 1);
 	await until("the first to see the other's", () => places(first, "red").some((place) => place[0] === post[0] && place[1] === post[1]));
 	assert.equal(told(aside), true);
@@ -212,6 +235,7 @@ if (isEntry(import.meta)) {
 	await there(first, "blue", beside);
 	await there(second, "blue", beside);
 	tap(first, near);
+	await there(first, "blue", near);
 	await there(second, "blue", near);
 
 	// paused, nothing moves but by the step, on both pages alike
@@ -222,24 +246,24 @@ if (isEntry(import.meta)) {
 	tap(first, halfway);
 	await setTimeout(200);
 	assert.equal(places(first, "blue").some(([x, y]) => x === near[0] && y === near[1]), true);
-	first.match.step(10);
-	await setTimeout(200);
+	first.match.step(15);
+	await setTimeout(300);
 
-	// (6 pixels a tick, and drawn as much as a tick behind)
-	const stepped = near[0] - Math.min(...places(first, "blue").map(([x]) => Math.abs(x - near[0]) < 64
+	// (6 pixels a tick, once the turn that was already played is over, which is 5 of them at most)
+	const stepped = near[0] - Math.min(...places(first, "blue").map(([x]) => (Math.abs(x - near[0]) < 128
 		? x
-		: Infinity));
+		: Infinity)));
 
-	assert.ok(stepped >= 54 && stepped <= 60, String(stepped));
-	// (and a page is told of the other's once a check, which is 5 ticks)
-	assert.ok(places(second, "blue").some(([x]) => x >= near[0] - 60 && x <= near[0] - 30), String(places(second, "blue")));
+	assert.ok(stepped >= 54 && stepped <= 90, String(stepped));
+	// (the other's page is at most a turn from it)
+	assert.ok(places(second, "blue").some(([x]) => Math.abs(near[0] - x - stepped) <= 30), String(places(second, "blue")));
 	first.match.pause(false);
 	await there(first, "blue", halfway);
 	tap(first, near);
 	await there(second, "blue", near);
 
 	// nobody orders the other's
-	moveTo(second.scene.query("blue")[0], post[0], post[1], SPEED);
+	moveTo(second.scene.query("blue")[0], post[0], post[1]);
 
 	// its page reloads while the other's plays on: its side is as it was, and the other's still believes it
 	first.close();
@@ -255,10 +279,11 @@ if (isEntry(import.meta)) {
 	await there(first, "blue", scout);
 	assert.equal(second.match.fault, undefined);
 
-	// one that goes faster than a unit goes is caught as soon as it's seen
-	moveTo(first.scene.query("blue")[0], near[0], near[1], SPEED * 5);
+	// a footman that goes as fast as a knight is caught as soon as it's seen
+	assert.equal(first.scene.query("blue")[0].getData("kind"), "footman");
+	moveTo(first.scene.query("blue")[0], near[0], near[1], kinds.knight.speed);
 	await until("the second to catch it", () => second.match.fault !== undefined);
-	assert.match(second.match.fault, /blue's unit 1: it went at 600/);
+	assert.match(second.match.fault, /blue's unit 1: it went at 160, and 120 is as fast as a footman goes/);
 	assert.deepEqual(places(second, "blue"), []);
 	assert.equal(first.match.fault, undefined);
 

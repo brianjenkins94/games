@@ -9,10 +9,12 @@ export const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 export interface Place { "x": number; "y": number }
 
-// Sent on `at`, a tick, to a place, at a speed in pixels a second.
+// Sent on `at`, a tick, to a place, at a speed in pixels a second. At none, it's waiting to go there.
 export interface Move extends Place { "at": number; "speed": number }
 
 export interface Body extends Place { "move"?: Move }
+
+export const isStill = ({ move }: Body) => move === undefined || move.speed === 0;
 
 // StarCraft's approximate distance, which moving and seeing both go by.
 export function distance(dx: number, dy: number): number {

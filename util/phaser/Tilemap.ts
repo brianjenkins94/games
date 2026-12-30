@@ -80,13 +80,26 @@ class ObjectLayer {
 		return this;
 	}
 
-	addObject(gid: number, x: number, y: number) {
+	// Those of one name together, in the order the names come.
+	get named(): { "id": number; "name": string; "texture": string }[] {
+		const objects = this.objects as { "gid": number; "id": number; "name": string }[];
+
+		return [
+			...new Set(objects.map(({ name }) => name))
+		].flatMap((each) => objects.filter(({ name }) => name === each).map(({ gid, id, name }) => ({
+			"id": id,
+			"name": name,
+			"texture": this.tilesetOf(gid)
+		})));
+	}
+
+	addObject(gid: number, x: number, y: number, name = this.tilesetOf(gid)) {
 		this.objects.push({
 			"gid": gid,
 			"height": this.#tilemap.tileheight,
 			// TODO: This assumes one tile per tileset.
 			"id": (this.objects as any[]).length + 1,
-			"name": this.#tilemap.tilesets.find((ts) => ts.firstgid === gid)["name"],
+			"name": name,
 			"rotation": 0,
 			"type": "",
 			"visible": true,
@@ -97,28 +110,41 @@ class ObjectLayer {
 		});
 	}
 
-	bitblt(dx: number, dy: number, source: (number | undefined)[][]) {
+	// (each by the name of its tileset, unless there's one for them all)
+	bitblt(dx: number, dy: number, source: (number | undefined)[][], name?: string) {
 		eachCell(source, (gid, column, row) => {
-			this.addObject(gid, dx + column, dy + row);
+			this.addObject(gid, dx + column, dy + row, name);
 		});
 
 		return this;
 	}
+
+	private tilesetOf(gid: number): string {
+		return this.#tilemap.tilesets.find((ts) => ts.firstgid === gid)["name"];
+	}
 }
 
-// What a tile says of itself, as Tiled has it.
-export const BLOCKS = [
-	{
-		"id": 0,
-		"properties": [
-			{
-				"name": "blocks",
-				"type": "bool",
-				"value": true
-			}
-		]
-	}
-];
+// What a tile says of itself, as Tiled has it. A thing made of one has it as its data.
+function saying(name: string, value: boolean | string) {
+	return [
+		{
+			"id": 0,
+			"properties": [
+				{
+					"name": name,
+					"type": typeof value === "boolean"
+						? "bool"
+						: "string",
+					"value": value
+				}
+			]
+		}
+	];
+}
+
+export const BLOCKS = saying("blocks", true);
+
+export const ofKind = (kind: string) => saying("kind", kind);
 
 export class Tilemap {
 	compressionlevel = -1;
@@ -229,8 +255,8 @@ export function load(
 				continue;
 			}
 
-			for (const name of new Set<string>(layer.objects.map((object) => object.name))) {
-				for (const thing of map.createFromObjects(layer.name, { "name": name, "key": name }) as any[]) {
+			for (const { id, name, texture } of layer.named) {
+				for (const thing of map.createFromObjects(layer.name, { "id": id, "key": texture }) as any[]) {
 					thing.setDepth(thingConfig[name]?.depth ?? 0);
 					scene.physics.add.existing(thing);
 				}

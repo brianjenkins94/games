@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { Playing, scenes } from "../../util/match/scenes";
+import { kinds, Playing, scenes } from "../../util/match/scenes";
 import { FP, SPEEDS, TICK } from "../../util/match/simulation";
 import { createScene } from "../../util/phaser/scene";
 import { control, showControls } from "./controls";
@@ -8,6 +8,13 @@ import { field } from "./levels/field";
 
 // (as long as this at most is made up at once, for a page that was hidden)
 const AT_MOST = 250;
+
+// How war2 draws the scenes' kinds.
+const DRAWN = {
+	"walker": "footman",
+	"rider": "knight",
+	"wagon": "knight"
+};
 
 const here = new URL(location.href);
 const status = document.querySelector<HTMLElement>("#status");
@@ -65,7 +72,7 @@ function create(scene) {
 		}
 	}
 
-	things = playing.units.map((units, side) => units.map(() => scene.add.image(0, 0, teams[side])));
+	things = playing.units.map((units, side) => units.map(({ kind }) => scene.add.image(0, 0, `${teams[side]} ${DRAWN[kind]}`).setScale(2 * kinds[kind].shape.w / FP / wide)));
 	pen = scene.add.graphics();
 	control(played);
 	setInterval(showStatus, 100);
@@ -81,10 +88,11 @@ function update(scene, time: number, delta: number) {
 		}
 	}
 
-	pen.clear().lineStyle(4, 0xFFFFFF);
+	pen.clear();
 
 	for (const [side, units] of playing.units.entries()) {
-		for (const [unit, { before, body }] of units.entries()) {
+		for (const [unit, { body, kind }] of units.entries()) {
+			const before = playing.before[side][unit];
 			// (a tick behind, on the way from the last to this one)
 			const part = played.paused || playing.over
 				? 1
@@ -93,9 +101,22 @@ function update(scene, time: number, delta: number) {
 
 			things[side][unit].setPosition(x, y);
 
-			if (playing.faults.has(`${String(side)} ${String(unit)}`)) {
-				pen.strokeCircle(x, y, wide / 2);
-			}
+			const { d, h, w } = kinds[kind].shape;
+			const [across, down] = [d - h, d - w];
+
+			pen.lineStyle(playing.faults.has(`${String(side)} ${String(unit)}`)
+				? 5
+				: 2, 0xFFFFFF);
+			pen.strokePoints([
+				[across, -h],
+				[w, -down],
+				[w, down],
+				[across, h],
+				[-across, h],
+				[-w, down],
+				[-w, -down],
+				[-across, -h]
+			].map(([right, below]) => ({ "x": x + right / FP, "y": y + below / FP })), true);
 		}
 	}
 }

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "when": {
+        "logicalType_id": "all",
+        "predicates": [
+          { "target_id": "capability", "operator_id": "is", "argument": "net.webrtc" }
+        ]
+      },
+      "then": [{ "action_id": "allow" }]
+    }
+  ]
+}

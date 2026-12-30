@@ -1,7 +1,9 @@
 import type { Ground } from "./ground";
+import type { Standing } from "./shape";
 import type { Body, Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
-import { apart, nearest } from "./ground";
+import { apart } from "./ground";
+import { gap, keepsOff, octagon } from "./shape";
 import { distance, FP } from "./simulation";
 
 // How far from where it's sent one goes instead, in tiles, when it can't stand there or get there.
@@ -10,7 +12,8 @@ const NEAR = 16;
 const UP_CLOSE = 6;
 // How far from its end that search looks, as the way round may lead away from it.
 const LOOKED_OVER = 8;
-// How much nearer than a tile two may come, in pixels, or the gap between two that stand corner to corner is a line
+
+// How far into each other two may be, in pixels, or the gap between two that stand corner to corner is a line
 // nothing lands on.
 export const SLACK = 4;
 // How many fields are kept, the last ones used.
@@ -124,15 +127,6 @@ function findAreas(ground: Ground, from: number, to: number): number[] | undefin
 	return search(to, from, (area) => ground.areasBeside(area), between, (area) => between(area, from));
 }
 
-// Whether one can go straight there past those standing. One that's on another already may go, if it's away from it.
-export function keepsOff(from: Place, to: Place, standing: Place[], room: number): boolean {
-	return standing.every(function(each) {
-		const near = nearest(from, to, each);
-
-		return near >= room || (near >= apart(from, each) && apart(to, each) > near);
-	});
-}
-
 function straighten(from: Place, places: Place[], canGo: (here: Place, there: Place) => boolean): Place[] {
 	const way: Place[] = [];
 	let here = from;
@@ -208,7 +202,7 @@ class FlowField {
 			: best));
 	}
 
-	private costOf([column, row]: Tile): number {
+	private costOf([column, row]:Tile): number {
 		return this.ground.areaAt(column, row) === 0
 			? Infinity
 			: this.costs.get(row * this.ground.across + column) ?? Infinity;
@@ -252,15 +246,15 @@ class FlowField {
 	}
 }
 
-function stepTo([column, row]: Tile, [x, y]: Tile): number {
+function stepTo([column, row]:Tile, [x, y]:Tile): number {
 	return x === column || y === row
 		? STRAIGHT
 		: DIAGONAL;
 }
 
-const isNear = ([column, row]: Tile, [x, y]: Tile) => Math.max(Math.abs(column - x), Math.abs(row - y)) <= UP_CLOSE;
+const isNear = ([column, row]:Tile, [x, y]:Tile) => Math.max(Math.abs(column - x), Math.abs(row - y)) <= UP_CLOSE;
 
-// One side's ways: a flow field for distance and a search up close.
+// One side's ways, for its units of one shape: a flow field for distance and a search up close.
 export class Ways {
 	private readonly fields: FlowField[] = [];
 	private readonly found = new Map<string, number[] | undefined>();
@@ -271,15 +265,15 @@ export class Ways {
 	}
 
 	// The nearest to where it's sent that it can get to and stand on, with nobody there. Everyone rests on a grid of
-	// quarter tiles, a tile apart, so a group stands in rows.
-	findPlace(from: Place, to: Place, taken: Place[]): Place | undefined {
+	// quarter tiles, so a group stands in rows.
+	findPlace(from: Place, to: Place, taken: Standing[]): Place | undefined {
 		const { ground } = this;
 		const wide = ground.tile * FP;
 		const [x, y] = [to.x, to.y].map((each) => Math.round(each / (wide / 4)) * (wide / 4));
-		const area = ground.areaAt(...ground.openTileAt(from));
+		const area = ground.areaOf(from);
 		const canHave = (place: Place) => ground.canStand(place)
-			&& taken.every((each) => apart(each, place) >= wide - SLACK * FP)
-			&& this.areasBetween(area, ground.areaAt(...ground.openTileAt(place))) !== undefined;
+			&& taken.every((each) => gap({ ...place, "shape": ground.shape }, each) >= -SLACK * FP)
+			&& this.areasBetween(area, ground.areaOf(place)) !== undefined;
 
 		for (let ring = 0; ring <= NEAR; ring += 1) {
 			const places: Place[] = [];
@@ -304,20 +298,24 @@ export class Ways {
 		return undefined;
 	}
 
+	canReach(from: Place, to: Place): boolean {
+		return this.areasBetween(this.ground.areaOf(from), this.ground.areaOf(to)) !== undefined;
+	}
+
 	// The places to go straight to, one after another, to one that findPlace found.
-	find(from: Place, to: Place, standing: Place[] = []): Place[] {
+	find(from: Place, to: Place, standing: Standing[] = []): Place[] {
 		return this.canGo(from, to, standing)
 			? [to].filter((place) => apart(place, from) > 0)
 			: this.straighten(from, this.findPlaces(from, to, standing), standing);
 	}
 
-	straighten(from: Place, places: Place[], standing: Place[]): Place[] {
+	straighten(from: Place, places: Place[], standing: Standing[]): Place[] {
 		return straighten(from, places, (here, there) => this.canGo(here, there, standing)).filter((place, index, way) => apart(place, way[index - 1] ?? from) > 0);
 	}
 
 	// In step with one that leads: as far from it all along as at the start, half as far where there isn't the room, and
 	// where there's no room for that, where it goes itself.
-	findBeside(lead: { "from": Place; "way": Place[] }, from: Place, to: Place, standing: Place[]): Place[] {
+	findBeside(lead: { "from": Place; "way": Place[] }, from: Place, to: Place, standing: Standing[]): Place[] {
 		const { ground } = this;
 		const way: Place[] = [];
 		let here = from;
@@ -326,7 +324,8 @@ export class Ways {
 		for (const place of lead.way.slice(0, -1)) {
 			let next = this.placeBeside(here, place, { "x": from.x - lead.from.x, "y": from.y - lead.from.y });
 
-			if (next === undefined && ground.canGo(here, last)) {
+			// (one that leads may fit where this one doesn't)
+			if (next === undefined && ground.canGo(here, last) && ground.canGo(last, place)) {
 				way.push(last);
 				next = place;
 			}
@@ -340,7 +339,10 @@ export class Ways {
 			last = place;
 		}
 
-		return [...way, ...this.find(here, to, standing)];
+		return [
+			...way,
+			...this.find(here, to, standing)
+		];
 	}
 
 	private placeBeside(here: Place, place: Place, off: Place): Place | undefined {
@@ -349,13 +351,37 @@ export class Ways {
 
 	// On a grid of quarter tiles, which all that's stood on is on, so what's clear at each of two side by side is clear
 	// between them.
-	findUpClose(from: Place, to: Place, standing: Place[]): Place[] | undefined {
+	findUpClose(from: Place, to: Place, standing: Standing[]): Place[] | undefined {
+		const { beside, between, end, placeOf, start } = this.gridAround(from, to, standing);
+
+		return search(start, end, beside, (at, next) => between(placeOf(at), placeOf(next)), (at) => between(placeOf(at), to))?.slice(1).map(placeOf);
+	}
+
+	// To the nearest place that will do.
+	findOut(from: Place, willDo: (place: Place) => boolean, standing: Standing[]): Place[] | undefined {
+		const { beside, between, end, placeOf, start } = this.gridAround(from, undefined, standing);
+
+		return search(start, end, (at) => (at !== start && willDo(placeOf(at))
+			? [end]
+			: beside(at)), (at, next) => (next === end
+			? 0
+			: between(placeOf(at), placeOf(next))), () => 0)?.slice(1, -1).map(placeOf);
+	}
+
+	private gridAround(from: Place, to: Place | undefined, standing: Standing[]) {
 		const { ground } = this;
+		const middle = to ?? from;
+		const { shape } = ground;
 		const quarter = ground.tile * FP / 4;
 		const across = ground.across * 4 + 1;
-		const room = (ground.tile - SLACK) * FP;
 		const reach = LOOKED_OVER * ground.tile * FP;
-		const near = standing.filter((each) => apart(each, to) < 2 * reach + room);
+		const near = standing.filter((each) => gap({ ...middle, "shape": shape }, each) < 2 * reach);
+		// (one may be a little further into another that's going, and can go on along it)
+		const [deep, others] = [true, false].map((isDeep) => near.filter((each) => (gap({ ...from, "shape": shape }, each) < -SLACK * FP) === isDeep));
+		const canPass = (place: Place, there: Place) => keepsOff(place, there, shape, others, SLACK * FP)
+			&& deep.every((each) => keepsOff(place, there, shape, [each], -gap({ ...from, "shape": shape }, each)));
+		// (one that's going is on no grid)
+		const isOnGrid = near.every(({ x, y }) => x % quarter === 0 && y % quarter === 0);
 		// (whether it can be stood on, and whether someone's too near it, once for each)
 		const known = new Map<number, { "open": boolean; "tight": boolean }>();
 		const [start, end] = [-1, -2];
@@ -365,7 +391,10 @@ export class Ways {
 				? to
 				: { "x": at % across * quarter, "y": Math.floor(at / across) * quarter });
 		const between = (one: Place, other: Place) => {
-			const [low, high] = [Math.abs(one.x - other.x), Math.abs(one.y - other.y)].sort((left, right) => left - right);
+			const [low, high] = [
+				Math.abs(one.x - other.x),
+				Math.abs(one.y - other.y)
+			].sort((left, right) => left - right);
 
 			return high * STRAIGHT + low * (DIAGONAL - STRAIGHT);
 		};
@@ -379,38 +408,48 @@ export class Ways {
 					const each = row * across + column;
 					const there = { "x": column * quarter, "y": row * quarter };
 
-					if (Math.max(Math.abs(there.x - to.x), Math.abs(there.y - to.y)) <= reach) {
+					if (Math.max(Math.abs(there.x - middle.x), Math.abs(there.y - middle.y)) <= reach) {
 						if (!known.has(each)) {
-							known.set(each, { "open": ground.canStand(there), "tight": near.some((other) => apart(other, there) < room) });
+							known.set(each, {
+								"open": ground.canStand(there),
+								"tight": near.some((other) => gap({ ...there, "shape": shape }, other) < -SLACK * FP)
+							});
 						}
 
 						const { open, tight } = known.get(each);
 
-						if (open && ((!tight && at !== start) || keepsOff(place, there, near, room)) && (at !== start || ground.canGo(from, there))) {
+						if (open && ((!tight && at !== start && isOnGrid) || canPass(place, there)) && (at !== start || ground.canGo(from, there))) {
 							next.push(each);
 						}
 					}
 				}
 			}
 
-			if (Math.max(Math.abs(place.x - to.x), Math.abs(place.y - to.y)) <= quarter && ground.canGo(place, to) && keepsOff(place, to, near, room)) {
+			if (to !== undefined && Math.max(Math.abs(place.x - to.x), Math.abs(place.y - to.y)) <= quarter && ground.canGo(place, to) && canPass(place, to)) {
 				next.push(end);
 			}
 
 			return next;
 		}
 
-		return search(start, end, beside, (at, next) => between(placeOf(at), placeOf(next)), (at) => between(placeOf(at), to))?.slice(1).map(placeOf);
+		return {
+			"beside": beside,
+			"between": between,
+			"end": end,
+			"placeOf": placeOf,
+			"start": start
+		};
 	}
 
-	private findPlaces(from: Place, to: Place, standing: Place[]): Place[] {
+	private findPlaces(from: Place, to: Place, standing: Standing[]): Place[] {
 		const { ground } = this;
 		const [start, goal] = [from, to].map((place) => ground.openTileAt(place));
 		const area = ground.areaAt(...start);
 		const middle = (tile: Tile) => ground.middleOf(...tile);
 		// (past those standing, or as if they weren't, for when they've moved on)
 		const upClose = (here: Place) => this.findUpClose(here, to, standing) ?? this.findUpClose(here, to, []);
-		const shared = this.fields.find((field) => isNear(field.goal, goal));
+		// (one to a place nearby that's shut off from here is no use)
+		const shared = this.fields.find((field) => isNear(field.goal, goal) && this.areasBetween(area, ground.areaAt(...field.goal)) !== undefined);
 		const near = isNear(start, goal)
 			? upClose(from)
 			: undefined;
@@ -428,7 +467,10 @@ export class Ways {
 			if (rest !== undefined) {
 				this.keep(shared);
 
-				return [...places, ...rest];
+				return [
+					...places,
+					...rest
+				];
 			}
 		}
 
@@ -437,11 +479,14 @@ export class Ways {
 		field.reach(area, () => this.areasBetween(area, ground.areaAt(...goal)));
 		this.keep(field);
 
-		return [...field.follow(start, () => false).map(middle), to];
+		return [
+			...field.follow(start, () => false).map(middle),
+			to
+		];
 	}
 
-	private canGo(from: Place, to: Place, standing: Place[]): boolean {
-		return this.ground.canGo(from, to) && keepsOff(from, to, standing, (this.ground.tile - SLACK) * FP);
+	private canGo(from: Place, to: Place, standing: Standing[]): boolean {
+		return this.ground.canGo(from, to) && keepsOff(from, to, this.ground.shape, standing, SLACK * FP);
 	}
 
 	private areasBetween(from: number, to: number): number[] | undefined {
@@ -501,7 +546,12 @@ if (isEntry(import.meta)) {
 			}
 		}
 
-		return { "far": far, "tile": ground.tileAt(body), "x": body.x, "y": body.y };
+		return {
+			"far": far,
+			"tile": ground.tileAt(body),
+			"x": body.x,
+			"y": body.y
+		};
 	}
 
 	// through a gap of one tile, out of a pocket, and between two that touch at their corners
@@ -519,11 +569,26 @@ if (isEntry(import.meta)) {
 	]);
 
 	for (const [from, to] of [
-		[[2, 4], [16, 4]],
-		[[2, 4], [7, 4]],
-		[[16, 9], [2, 0]],
-		[[18, 7], [19, 8]],
-		[[17, 7], [19, 9]]
+		[
+			[2, 4],
+			[16, 4]
+		],
+		[
+			[2, 4],
+			[7, 4]
+		],
+		[
+			[16, 9],
+			[2, 0]
+		],
+		[
+			[18, 7],
+			[19, 8]
+		],
+		[
+			[17, 7],
+			[19, 9]
+		]
 	]) {
 		assert.deepEqual(walk(walls, walls.middleOf(from[0], from[1]), walls.middleOf(to[0], to[1])).tile, to);
 	}
@@ -547,6 +612,38 @@ if (isEntry(import.meta)) {
 	assert.deepEqual(walk(shut, shut.middleOf(0, 2), shut.middleOf(5, 2)).tile.toString(), "5,0");
 	assert.deepEqual(walk(shut, shut.middleOf(5, 2), shut.middleOf(0, 2)).tile, [5, 2]);
 
+	// one two tiles wide goes around by the gap that's as wide as it is, not through the one that's nearer
+	const gaps = groundOf(Array.from({ "length": 16 }, (_, row) => (row === 3 || row === 11 || row === 12
+		? "................"
+		: "........#......."))).fitting(octagon(128, 128, 32));
+	const [near, over] = [
+		gaps.middleOf(3, 3),
+		gaps.middleOf(13, 3)
+	];
+
+	assert.ok(walk(gaps, near, over).far > 20);
+	assert.deepEqual(walk(gaps, near, over).tile, [13, 3]);
+
+	// one inside goes its own way, and one outside sent near there after isn't led in
+	const room = groundOf(Array.from({ "length": 24 }, (_, row) => Array.from({ "length": 40 }, (__, column) => ((column === 20 || column === 39 || row === 0 || row === 23) && column >= 20
+		? "#"
+		: ".")).join("")));
+	const both = new Ways(room);
+
+	assert.ok(both.find(room.middleOf(37, 20), room.middleOf(21, 2)).length > 0);
+	both.find(room.middleOf(37, 20), room.middleOf(21, 2), [
+		{
+			...room.middleOf(29, 11),
+			"shape": octagon(64)
+		}
+	]);
+	assert.deepEqual(both.find(room.middleOf(2, 20), room.middleOf(19, 2), [
+		{
+			...room.middleOf(10, 11),
+			"shape": octagon(64)
+		}
+	]).at(-1), room.middleOf(19, 2));
+
 	// across a map too big to look all over, round a wall 900 tiles long, by about the shortest way
 	let looked = 0;
 	const big = new Ground({ "height": 4096, "tilewidth": 64, "width": 4096 }, function(column, row) {
@@ -563,7 +660,10 @@ if (isEntry(import.meta)) {
 	// the rest of a group goes by what the first worked out, each to a place of its own
 	const group = new Ways(big);
 	const asks = Array.from({ "length": 9 }, function(_, unit) {
-		const [across, down] = [unit % 3, Math.floor(unit / 3)];
+		const [across, down] = [
+			unit % 3,
+			Math.floor(unit / 3)
+		];
 		const { areaAt } = big;
 		let asked = 0;
 

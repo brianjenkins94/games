@@ -92,8 +92,8 @@ export function thingsNamed(scene, name: string): any[] {
 	].map((entity) => things.byEntity[entity]);
 }
 
-// At `speed`, in pixels a second as Phaser has it, or there by the next frame. Several go together, each to a place of
-// its own.
+// At `speed`, in pixels a second as Phaser has it, or there by the next frame. A match's units go at their kind's unless
+// it's said. Several go together, each to a place of its own.
 export function moveTo(thing, x: number, y: number, speed?: number) {
 	const sent = [thing].flat();
 

@@ -1,56 +1,62 @@
+import type { Near } from "./border";
 import type { Key, Known, Limits } from "./history";
-import type { Walker } from "./march";
-import type { Move, Place } from "./simulation";
+import type { Part, Walker } from "./march";
+import type { Body, Move, Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
+import { bordersOf, isWithin } from "./border";
 import { addSeal, CHECK, follow, keyFor, makeKey, seal } from "./history";
 import { March } from "./march";
-import { makeSecret, multiply, pointOf } from "./sight";
-import { distance, FP, run, TICK } from "./simulation";
+import { makeCover, makeSecret, multiply, pointOf } from "./sight";
+import { distance, FP, isStill, run, SPEEDS, TICK } from "./simulation";
 
-// How long an answer may take, and how far ahead of what's known of it a unit is drawn, in milliseconds.
+// How long an answer may take, in milliseconds.
 const LOOK_AGAIN = 2000;
+// How much of the time lost waiting for the other is made up, in ticks.
+const MADE_UP = 20;
 // How many checks one message seals, for one who joins a match long begun.
 const AT_ONCE = 200;
-// How many checks a side may be ahead of the clock, as messages come unevenly, at the speed it's made for.
-const AHEAD = 8;
 const PADDED_TO = 64;
 
 // The four that cross for each check, a look first. Each says which look it's of, or what's shown for one could be taken
 // for another's.
-export interface Look { "look": string; "have": number; "known": number[] }
+export interface Look { "look": string; "check": number; "have": number; "known": number[] }
 
-export interface Sealed { "look": string; "first": number; "latest": number; "seals": string[][]; "asked"?: string[] }
+export interface Sealed { "look": string; "check": number; "first": number; "latest": number; "seals": string[][]; "asked"?: string[] }
 
 export interface Seen { "look": string; "check": number; "asked": string[]; "lit": string[] }
 
 export interface Shown { "look": string; "check": number; "units": { "unit": number; "moves": Move[]; "keys": Key[] }[] }
 
 // Every move and key from the start, as any of it may have to be shown.
-interface Own extends Walker { "before": Place; "checked": Place; "keys": Key[] }
+interface Own extends Walker { "keys": Key[] }
 
-export interface OwnState { "tick": number; "units": Own[] }
+// (its units as each of the last two turns ended, by its check)
+export interface OwnState { "tick": number; "units": Own[]; "ended": [check: number, units: Near[]][] }
 
-export interface OtherState { "heardAt": number; "latest": number; "ahead": number; "have": number; "units": Known[] }
+export interface OtherState { "heardAt": number; "have": number; "units": Known[] }
 
-// The match's time, which goes at its speed, and the time messages take, which doesn't.
-export interface Clock { "now": () => number; "real": () => number; "speed": () => number }
+// Where one was when the match began, and what it is, which everyone knows.
+export interface Start extends Place { "kind": string }
 
-function inSight(eye: Place, place: Place, { ground, sight }: Limits): boolean {
+interface Eye extends Place { "sight": number }
+
+function inSight(eye: Eye, place: Place, { ground }: Limits): boolean {
 	const [eyeColumn, eyeRow] = ground.tileAt(eye);
 	const [column, row] = ground.tileAt(place);
 
-	return distance(eyeColumn - column, eyeRow - row) <= sight;
+	return distance(eyeColumn - column, eyeRow - row) <= eye.sight;
 }
 
-function tilesSeen(eyes: Place[], limits: Limits): string[] {
+function tilesSeen(eyes: Eye[], { ground }: Limits): string[] {
 	const seen = new Set<string>();
 
 	for (const eye of eyes) {
-		const [column, row] = limits.ground.tileAt(eye);
+		const [column, row] = ground.tileAt(eye);
+		const { sight } = eye;
 
-		for (let dx = -limits.sight; dx <= limits.sight; dx += 1) {
-			for (let dy = -limits.sight; dy <= limits.sight; dy += 1) {
-				if (distance(dx, dy) <= limits.sight) {
+		for (let dx = -sight; dx <= sight; dx += 1) {
+			for (let dy = -sight; dy <= sight; dy += 1) {
+				if (distance(dx, dy) <= sight) {
 					seen.add(`${String(column + dx)} ${String(row + dy)}`);
 				}
 			}
@@ -60,26 +66,34 @@ function tilesSeen(eyes: Place[], limits: Limits): string[] {
 	return [...seen];
 }
 
-const mostTilesSeen = (units: number, { sight }: Limits) => units * (2 * sight + 1) ** 2 + PADDED_TO;
+const mostTilesSeen = (kinds: string[], limits: Limits) => kinds.reduce((sum, kind) => sum + (2 * limits.kinds[kind].sight + 1) ** 2, PADDED_TO);
 
-// This player's units: only this page has where they are.
+// This player's units: only this page has where they are. It plays a turn at once, when what's drawn has caught up with the
+// last, so there's a turn's time to be shown what the others have in sight.
 export class OwnSide {
-	private readonly asking = new Map<string, { "look": string; "check": number; "known": number[]; "secret": CryptoKey }>();
+	// (who asked about a check it hasn't come to)
+	readonly early = new Map<string, Look>();
+
+	private readonly asking = new Map<string, { "look": string; "check": number; "known": number[]; "uncover": CryptoKey }>();
 	private readonly limits: Limits;
 	private readonly march: March;
 	private readonly units: Own[];
-	private over = 0;
+	private readonly ended: Map<number, Near[]>;
+	private others: Near[] = [];
+	private parts = new Map<Walker, Part>();
 	private sealedTo = 0;
 	private tick = 0;
+	// What time it should be, in ticks, and where its units were at each of the last turn's.
+	private time: number;
+	private trail: Place[][];
 
-	constructor(starts: Place[], limits: Limits, state?: OwnState) {
+	constructor(starts: Start[], limits: Limits, state?: OwnState) {
 		this.limits = limits;
-		this.march = new March(limits.ground);
+		this.march = new March(limits);
 		this.tick = state?.tick ?? 0;
-		this.units = state?.units ?? starts.map((start) => ({
+		this.units = state?.units ?? starts.map(({ kind, ...start }) => ({
+			"kind": kind,
 			"body": start,
-			"before": start,
-			"checked": start,
 			"moves": [],
 			"keys": [
 				{
@@ -91,87 +105,194 @@ export class OwnSide {
 			"speed": 0
 		}));
 		this.sealedTo = this.latest;
+		this.ended = new Map(state?.ended ?? [
+			[
+				0,
+				this.near()
+			]
+		]);
+		this.time = this.tick;
+		this.trail = [
+			this.places()
+		];
 	}
 
 	get state(): OwnState {
-		return { "tick": this.tick, "units": this.units };
+		return {
+			"tick": this.tick,
+			"units": this.units,
+			"ended": [...this.ended]
+		};
 	}
 
-	get now(): number {
-		return this.tick;
-	}
-
-	private get latest(): number {
+	// The last turn it has played.
+	get latest(): number {
 		return Math.floor(this.tick / CHECK);
 	}
 
-	// (past the others' that are in sight and standing still too)
-	advance(elapsed: number, others: Place[] = []) {
-		this.over += elapsed / TICK;
+	get isDue(): boolean {
+		return this.time >= this.tick;
+	}
 
-		while (this.over >= 1) {
-			this.over -= 1;
-			this.tick += 1;
+	// Whether it's held up, with time gone by that it hasn't played.
+	get isBehind(): boolean {
+		return this.time > this.tick;
+	}
 
-			for (const unit of this.units) {
-				unit.before = unit.body;
+	// The tick it's drawn at.
+	get drawnAt(): number {
+		return Math.min(this.time, this.tick);
+	}
+
+	pass(elapsed: number) {
+		this.time = Math.min(this.time + elapsed / TICK, this.tick + MADE_UP);
+	}
+
+	// (what it's behind isn't made up)
+	pause() {
+		this.time = this.drawnAt;
+	}
+
+	// What's in sight of the others' as a turn begins is all it goes by until the next.
+	startTurn(others: Near[] = []) {
+		this.others = others;
+		this.parts = new Map(this.near().map((unit, index) => [
+			this.units[index],
+			{
+				"from": { "x": unit.x, "y": unit.y },
+				"borders": bordersOf(unit, others)
 			}
+		]));
+	}
 
-			this.march.step(this.units, this.tick, others);
+	step() {
+		this.tick += 1;
+		this.march.step(this.units, this.tick, this.others, this.parts);
+		this.trail = [
+			...this.trail,
+			this.places()
+		].slice(-CHECK - 1);
 
-			if (this.tick % CHECK === 0) {
-				for (const unit of this.units) {
-					unit.checked = unit.body;
-				}
-			}
+		if (this.tick % CHECK === 0) {
+			this.end();
 		}
 	}
 
-	send(units: number[], place: Place, speed: number, others: Place[] = []) {
-		this.march.send(this.units, units, place, speed, others);
+	playTurn(others: Near[] = []) {
+		this.startTurn(others);
+
+		for (let tick = 0; tick < CHECK; tick += 1) {
+			this.step();
+		}
+	}
+
+	// The others went on without it, so it stood still until the turn they're at.
+	catchUp(latest: number) {
+		for (const unit of this.units) {
+			const { x, y, move } = unit.body;
+
+			if (move !== undefined) {
+				unit.moves.push({
+					"at": this.tick + 1,
+					"x": x,
+					"y": y,
+					"speed": move.speed
+				});
+				unit.body = { "x": x, "y": y };
+			}
+		}
+
+		this.tick = latest * CHECK;
+		this.time = this.tick;
+		this.trail = [
+			this.places()
+		];
+		this.end();
+	}
+
+	// (at their kinds' speeds, if it isn't said)
+	send(units: number[], place: Place, speed?: number) {
+		this.march.send(this.units, units, place, speed, this.others.filter(isStill));
+	}
+
+	near(): Near[] {
+		return this.units.map(({ body, kind }) => ({ ...body, "shape": this.limits.kinds[kind].shape, "speed": this.limits.kinds[kind].speed }));
+	}
+
+	nearAt(check: number): Near[] {
+		return this.ended.get(check) ?? [];
 	}
 
 	places(): Place[] {
 		return this.units.map(({ body }) => body);
 	}
 
-	// (a tick behind, on the way from the last to this one)
-	drawn(): Place[] {
-		return this.units.map(({ before, body }) => ({ "x": before.x + (body.x - before.x) * this.over, "y": before.y + (body.y - before.y) * this.over }));
+	eyes(): Eye[] {
+		return this.units.map(({ body, kind }) => ({ "x": body.x, "y": body.y, "sight": this.limits.kinds[kind].sight }));
 	}
 
-	async answerLook(who: string, { have, known, look }: Look): Promise<Sealed | undefined> {
+	drawn(): Place[] {
+		const at = Math.max(0, this.trail.length - 1 - (this.tick - this.drawnAt));
+		const [from, to] = [
+			Math.floor(at),
+			Math.ceil(at)
+		].map((index) => this.trail[index]);
+
+		return from.map(({ x, y }, unit) => ({ "x": x + (to[unit].x - x) * (at % 1), "y": y + (to[unit].y - y) * (at % 1) }));
+	}
+
+	async answerLook(who: string, asked: Look): Promise<Sealed | undefined> {
+		const { check, have, known, look } = asked;
+
 		// (what's sealed next goes by it, so one that makes no sense would spoil it, and one that comes twice has its answer)
-		if (!Number.isSafeInteger(have) || have < 0 || known?.length !== this.units.length || this.asking.get(who)?.look === look) {
+		if (!Number.isSafeInteger(check) || !Number.isSafeInteger(have) || have < 0 || known?.length !== this.units.length || this.asking.get(who)?.look === look) {
 			return undefined;
 		}
 
 		const { latest } = this;
-		const last = Math.min(latest, have + AT_ONCE);
-		// (before anything's waited for, as they go on moving)
-		const tiles = this.units.map(({ checked }) => this.limits.ground.tileAt(checked).join(" "));
+
+		if (check > latest) {
+			this.early.set(who, asked);
+
+			return undefined;
+		}
+
+		const last = Math.min(check, have + AT_ONCE);
+		// (before anything's waited for, as they go on moving. None, for one so far behind that they went on without it)
+		const tiles = this.ended.get(check)?.map((unit) => this.limits.ground.tileAt(unit).join(" "));
 		const seals: string[][] = [];
 
 		this.sealedTo = Math.max(this.sealedTo, last);
 
-		for (let check = have + 1; check <= last; check += 1) {
-			seals.push(await Promise.all(this.units.map(async ({ keys, moves }) => seal(keyFor(keys, check), check, moves))));
+		for (let each = have + 1; each <= last; each += 1) {
+			seals.push(await Promise.all(this.units.map(async ({ keys, moves }) => seal(keyFor(keys, each), each, moves))));
 		}
 
-		const answer = { "look": look, "first": have + 1, "latest": latest, "seals": seals };
+		const answer = {
+			"look": look,
+			"check": check,
+			"first": have + 1,
+			"latest": latest,
+			"seals": seals
+		};
 
-		if (last !== latest) {
+		if (last !== check || tiles === undefined) {
 			return answer;
 		}
 
-		const secret = await makeSecret();
+		const { cover, uncover } = await makeCover();
 
-		this.asking.set(who, { "look": look, "check": latest, "known": known, "secret": secret });
+		this.asking.set(who, {
+			"look": look,
+			"check": check,
+			"known": known,
+			"uncover": uncover
+		});
 
-		return { ...answer, "asked": await multiply(secret, await Promise.all(tiles.map(pointOf))) };
+		return { ...answer, "asked": await multiply(cover, await Promise.all(tiles.map(pointOf))) };
 	}
 
-	async answerSeen(who: string, { check, asked, lit, look }: Seen, eyes: number): Promise<Shown | undefined> {
+	async answerSeen(who: string, { check, asked, lit, look }: Seen, eyes: string[]): Promise<Shown | undefined> {
 		const asking = this.asking.get(who);
 
 		if (asking === undefined || asking.look !== look || asking.check !== check || asked.length !== this.units.length || lit.length > mostTilesSeen(eyes, this.limits)) {
@@ -180,11 +301,12 @@ export class OwnSide {
 
 		this.asking.delete(who);
 
-		const both = new Set(await multiply(asking.secret, lit));
+		const both = new Set(lit);
+		const uncovered = await multiply(asking.uncover, asked);
 		const shown: Shown = { "look": look, "check": check, "units": [] };
 
 		for (const [unit, { keys, moves }] of this.units.entries()) {
-			if (both.has(asked[unit])) {
+			if (both.has(uncovered[unit])) {
 				const known = asking.known[unit];
 
 				shown.units.push({
@@ -203,6 +325,16 @@ export class OwnSide {
 
 		return shown;
 	}
+
+	private end() {
+		this.ended.set(this.latest, this.near());
+
+		for (const check of this.ended.keys()) {
+			if (check < this.latest - 1) {
+				this.ended.delete(check);
+			}
+		}
+	}
 }
 
 // Another player's units, as far as this one has been shown them.
@@ -210,73 +342,83 @@ export class OtherSide {
 	fault: string | undefined;
 
 	private readonly limits: Limits;
-	private readonly looked = new Map<number, Place[]>();
-	private readonly clock: Clock;
+	private readonly kinds: string[];
+	private readonly looked = new Map<number, Eye[]>();
+	// (messages take as long whatever speed the match goes at)
+	private readonly now: () => number;
 	private readonly own: OwnSide;
 	private readonly units: Known[];
-	private asked: { "look": string; "check": number; "eyes": Place[] } | undefined;
-	private ahead = Infinity;
+	// Where each in sight went in the turn it was last shown for, from which tick.
+	private readonly paths = new Map<number, { "from": number; "places": Place[] }>();
+	private asked: { "look": string; "check": number; "eyes": Eye[] } | undefined;
+	private lit: Promise<{ "eyes": Eye[]; "lit": string[]; "secret": CryptoKey }> | undefined;
 	private askedAt = -Infinity;
 	private have = 0;
 	private heardAt: number;
-	private latest = 0;
-	private lookedAt = -Infinity;
-	private looking: string | undefined;
+	private looking: { "look": string; "check": number } | undefined;
 	private shown = {
-		"at": 0,
+		"at": -Infinity,
+		"check": -1,
 		"units": new Set<number>()
 	};
 
-	private waiting = false;
-
-	constructor(starts: Place[], limits: Limits, own: OwnSide, clock: Clock, state?: OtherState) {
+	constructor(starts: Start[], limits: Limits, own: OwnSide, now: () => number, state?: OtherState) {
+		this.kinds = starts.map(({ kind }) => kind);
 		this.limits = limits;
-		this.clock = clock;
+		this.now = now;
 		this.own = own;
-		this.heardAt = state?.heardAt ?? clock.now();
-		this.latest = state?.latest ?? 0;
-		this.ahead = state?.ahead ?? Infinity;
+		this.heardAt = state?.heardAt ?? now();
 		this.have = state?.have ?? 0;
-		this.units = state?.units ?? starts.map((start) => ({ "check": 0, "body": start, "seals": "" }));
+		this.units = state?.units ?? starts.map(({ kind, ...start }) => ({ "check": 0, "body": start, "seals": "" }));
 	}
 
 	get state(): OtherState {
 		return {
 			"heardAt": this.heardAt,
-			"latest": this.latest,
-			"ahead": this.ahead,
 			"have": this.have,
 			"units": this.units
 		};
 	}
 
+	// Whether what it has in sight is known as this side's last turn ended, which the next goes by.
+	get isShown(): boolean {
+		return this.shown.check === this.own.latest;
+	}
+
 	look(): Look | undefined {
-		if (this.waiting
-			? this.clock.real() - this.askedAt < LOOK_AGAIN
-			: this.clock.now() - this.lookedAt < CHECK * TICK) {
+		const check = this.own.latest;
+
+		if (this.isShown || (this.looking?.check === check && this.now() - this.askedAt < LOOK_AGAIN)) {
 			return undefined;
 		}
 
-		this.askedAt = this.clock.real();
-		this.lookedAt = this.clock.now();
-		this.waiting = true;
+		this.askedAt = this.now();
 		this.asked = undefined;
-		this.looking = crypto.randomUUID();
+		this.looking = {
+			"look": crypto.randomUUID(),
+			"check": check
+		};
+		// (it takes the longest, so it's begun while the other's asked)
+		this.lit = this.light();
 
 		return {
-			"look": this.looking,
+			...this.looking,
 			"have": this.have,
 			"known": this.units.map(({ check }) => check)
 		};
 	}
 
-	async hearSealed({ asked, first, latest, look, seals }: Sealed): Promise<Seen | undefined> {
-		if (look === undefined || look !== this.looking || first !== this.have + 1 || !Number.isSafeInteger(latest) || latest < this.latest || this.have + seals.length > latest || seals.some((each) => each.length !== this.units.length)) {
+	async hearSealed({ asked, check, first, latest, look, seals }: Sealed): Promise<Seen | undefined> {
+		if (look === undefined || look !== this.looking?.look || check !== this.looking.check || check !== this.own.latest || first !== this.have + 1 || !Number.isSafeInteger(latest) || latest < check || this.have + seals.length > check || seals.some((each) => each.length !== this.units.length)) {
 			return undefined;
 		}
 
-		this.looking = undefined;
-		this.keepTime(latest);
+		// (so one that comes twice is let by)
+		this.looking = { "look": "", "check": check };
+
+		const isLeft = this.isLeftBehind(latest);
+
+		this.heardAt = this.now();
 
 		for (const each of seals) {
 			for (const [unit, known] of this.units.entries()) {
@@ -286,47 +428,41 @@ export class OtherSide {
 
 		this.have += seals.length;
 
-		if (asked?.length !== this.units.length || this.have !== latest) {
+		if (isLeft) {
+			this.own.catchUp(latest);
+		}
+
+		if (isLeft || asked?.length !== this.units.length || this.have !== check) {
 			// (more to hear before there's anything to look at)
-			this.lookedAt = -Infinity;
-			this.waiting = false;
+			this.looking = undefined;
 
 			return undefined;
 		}
 
-		const eyes = this.own.places();
-		const tiles = tilesSeen(eyes, this.limits);
-		const secret = await makeSecret();
+		const { eyes, lit, secret } = await this.lit;
+		const answered = await multiply(secret, asked);
 
-		// How many tiles are seen says how spread out the units are, so it's rounded up with some that are nowhere.
-		while (tiles.length % PADDED_TO !== 0) {
-			tiles.push(`nowhere ${String(tiles.length)}`);
-		}
-
-		const [answered, lit] = await Promise.all([
-			multiply(secret, asked),
-			multiply(secret, await Promise.all(tiles.map(pointOf)))
-		]);
-
-		this.asked = { "look": look, "check": latest, "eyes": eyes };
+		this.asked = { "look": look, "check": check, "eyes": eyes };
 
 		// (in an order that says nothing of which tile is which)
 		return {
 			"look": look,
-			"check": latest,
+			"check": check,
 			"asked": answered,
 			"lit": lit.sort()
 		};
 	}
 
 	async hearShown({ check, look, units }: Shown): Promise<{ "came": number[]; "went": number[] } | undefined> {
-		if (this.asked === undefined || this.asked.look !== look || this.asked.check !== check) {
+		if (this.asked === undefined || this.asked.look !== look || this.asked.check !== check || check !== this.own.latest) {
 			return undefined;
 		}
 
 		const { eyes } = this.asked;
-		const before = this.shown.units;
+		const before = this.shown;
 		const now = new Set<number>();
+		// (one that took the other for gone went on without it, and had nothing to keep to)
+		const isInStep = before.check === check - 1 && this.now() - before.at < LOOK_AGAIN;
 
 		this.asked = undefined;
 
@@ -334,11 +470,25 @@ export class OtherSide {
 			const known = this.units[unit];
 
 			if (known !== undefined && !now.has(unit)) {
-				const { body, fault } = await follow(known, { "moves": moves, "keys": keys }, check, this.limits, (each, place) => (each < check && this.looked.get(each)?.some((eye) => inSight(eye, place, this.limits)) === true
+				const from = known.body;
+				const wasInSight = isInStep && before.units.has(unit);
+				const { body, "fault": lie } = await follow(known, { "moves": moves, "keys": keys }, check, this.limits, this.kinds[unit], (each, place) => (each < check && this.looked.get(each)?.some((eye) => inSight(eye, place, this.limits)) === true
 					? "it was in sight before, and wasn't shown"
 					: undefined));
+				const path = lie === undefined && wasInSight
+					? this.pathOf(from, moves, check)
+					: undefined;
+				const fault = lie ?? (path === undefined || this.keepsToItsPart(unit, from, path, check)
+					? undefined
+					: "it went onto ground that wasn't its own");
 
 				if (fault === undefined) {
+					this.paths.set(unit, path === undefined
+						? {
+								"from": check * CHECK,
+								"places": [body]
+							}
+						: { "from": (check - 1) * CHECK, "places": path });
 					known.body = body;
 					known.check = check;
 					known.seals = "";
@@ -358,47 +508,94 @@ export class OtherSide {
 		}
 
 		this.shown = {
-			"at": this.clock.now(),
+			"at": this.now(),
+			"check": check,
 			"units": now
 		};
-		this.waiting = false;
 
 		return {
-			"came": [...now].filter((unit) => !before.has(unit)),
-			"went": [...before].filter((unit) => !now.has(unit))
+			"came": [...now].filter((unit) => !before.units.has(unit)),
+			"went": [...before.units].filter((unit) => !now.has(unit))
 		};
 	}
 
-	standing(): Place[] {
-		return this.units.filter(({ body }, unit) => this.shown.units.has(unit) && body.move === undefined).map(({ body }) => body);
+	// Those in sight, as the last turn ended. One that's gone stands where it was last seen.
+	near(isGone = false): Near[] {
+		return [...this.shown.units].map((unit) => {
+			const { body } = this.units[unit];
+
+			return {
+				"x": body.x,
+				"y": body.y,
+				"move": isGone
+					? undefined
+					: body.move,
+				...this.limits.kinds[this.kinds[unit]]
+			};
+		});
 	}
 
-	// Where each is now, or nothing for one out of sight.
+	// Where each is at the tick this side is drawn at, or nothing for one out of sight. (if that isn't shown yet, it's taken
+	// to go on as it was)
 	places(): (Place | undefined)[] {
-		const { at, units } = this.shown;
-		const since = Math.min(this.clock.now() - at, LOOK_AGAIN) / TICK;
+		return this.units.map(({ body }, unit) => {
+			if (!this.shown.units.has(unit)) {
+				return undefined;
+			}
 
-		return this.units.map(({ body }, unit) => (units.has(unit)
-			? run(body, [], 0, Math.floor(since))
-			: undefined));
+			const { from, places } = this.paths.get(unit);
+			const since = Math.max(0, Math.floor(this.own.drawnAt) - from);
+
+			return places[since] ?? run(body, [], 0, Math.min(CHECK, since - places.length + 1));
+		});
 	}
 
-	private keepTime(latest: number) {
-		const now = this.clock.now();
+	private async light() {
+		const eyes = this.own.eyes();
+		const tiles = tilesSeen(eyes, this.limits);
+		const secret = await makeSecret();
 
-		this.ahead = Math.min(this.ahead, AHEAD * Math.max(1, this.clock.speed())) + (now - this.heardAt) / (CHECK * TICK);
-
-		// (what it did before this one came is taken as it says)
-		if (this.latest > 0) {
-			this.ahead -= latest - this.latest;
-
-			if (this.ahead < 0) {
-				this.fault ??= "its time goes faster than the clock";
-			}
+		// How many tiles are seen says how spread out the units are, so it's rounded up with some that are nowhere.
+		while (tiles.length % PADDED_TO !== 0) {
+			tiles.push(`nowhere ${String(tiles.length)}`);
 		}
 
-		this.heardAt = now;
-		this.latest = latest;
+		return { "eyes": eyes, "lit": await multiply(secret, await Promise.all(tiles.map(pointOf))), "secret": secret };
+	}
+
+	private pathOf(from: Place, moves: Move[], check: number): Place[] {
+		const places = [from];
+
+		run(from, moves, (check - 1) * CHECK, check * CHECK, (_, { x, y }) => { places.push({ "x": x, "y": y }); });
+
+		return places;
+	}
+
+	// (its page was shown this side's near it, so it knew what was its own)
+	private keepsToItsPart(unit: number, from: Body, path: Place[], check: number): boolean {
+		const borders = bordersOf({
+			...from,
+			...this.limits.kinds[this.kinds[unit]]
+		}, this.own.nearAt(check - 1));
+
+		return path.every(({ x, y }) => isWithin(borders, x - from.x, y - from.y));
+	}
+
+	// Neither plays more than a turn past the other, unless it took it for gone, and then by no more than there was time for.
+	// One that's just come to the match starts wherever that is.
+	private isLeftBehind(latest: number): boolean {
+		const { "latest": mine } = this.own;
+		const silent = this.now() - this.heardAt;
+
+		if (latest <= mine + 1) {
+			return false;
+		}
+
+		if (mine > 0 && (silent < LOOK_AGAIN || (latest - mine) * CHECK * TICK > (silent + LOOK_AGAIN) * SPEEDS.at(-1))) {
+			this.fault ??= "it went on without waiting";
+		}
+
+		return true;
 	}
 }
 
@@ -406,13 +603,24 @@ if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 
 	const { Ground } = await import("./ground");
+	const { octagon } = await import("./shape");
 
 	const limits = {
 		"ground": new Ground({ "height": 1000, "tilewidth": 64, "width": 1000 }, () => false),
-		"sight": 4,
-		"speed": 120
+		"kinds": {
+			"walker": {
+				"speed": 120,
+				"sight": 4,
+				"shape": octagon(64)
+			},
+			"lookout": {
+				"speed": 120,
+				"sight": 9,
+				"shape": octagon(64)
+			}
+		}
 	};
-	const at = (column: number, row: number): Place => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP });
+	const at = (column: number, row: number, kind = "walker"): Start => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP, "kind": kind });
 	const starts = [
 		at(1, 1),
 		at(900, 900)
@@ -422,78 +630,127 @@ if (isEntry(import.meta)) {
 		at(12, 1)
 	], limits);
 	let time = 0;
-	const clock = {
-		"now": () => time,
-		"real": () => time,
-		"speed": () => 1
-	};
-	const seen = new OtherSide(starts, limits, mine, clock);
+	const now = () => time;
+	const seen = new OtherSide(starts, limits, mine, now);
 
-	// a check, with what's shown passed through `tell` by one who may leave some out
+	// a turn of each, with what's shown passed through `tell` by one who may leave some out
 	async function look(tell = (shown: Shown) => shown) {
 		time += CHECK * TICK;
-		theirs.advance(CHECK * TICK);
-		mine.advance(CHECK * TICK);
+		theirs.playTurn();
+		mine.playTurn();
 
+		return ask(tell);
+	}
+
+	async function ask(tell = (shown: Shown) => shown) {
 		const asked = await seen.hearSealed(await theirs.answerLook("me", seen.look()));
 
 		return asked === undefined
 			? undefined
-			: seen.hearShown(tell(await theirs.answerSeen("me", asked, 1)));
+			: seen.hearShown(tell(await theirs.answerSeen("me", asked, ["walker"])));
 	}
 
-	// a match long begun is caught up with, and what was done in it is still held to what was sealed
+	// one who comes to a match long begun starts from where it is, and what was done in it is still held to what was sealed
 	theirs.send([0], at(3, 1), 120);
 
-	for (let gone = 0; gone < 100; gone += 1) {
-		theirs.advance(1000);
+	for (let turn = 0; turn < 400; turn += 1) {
+		theirs.playTurn();
 	}
 
-	while (await look() === undefined) {
+	while (await ask() === undefined) {
 		assert.deepEqual(seen.places(), [undefined, undefined]);
 	}
 
+	assert.equal(mine.latest, 400);
 	assert.deepEqual(seen.places(), [undefined, undefined]);
 
-	// one whose time goes twice as fast as the match's is caught, though nothing it does is too fast in its own
-	const hurried = new OwnSide([at(900, 1)], limits);
-	const watched = new OtherSide([at(900, 1)], limits, mine, clock);
+	// a question about a turn it hasn't played is kept until it has
+	mine.playTurn();
 
-	for (let check = 0; check < 40; check += 1) {
+	const early = seen.look();
+
+	assert.equal(await theirs.answerLook("me", early), undefined);
+	theirs.playTurn();
+	assert.equal(theirs.early.get("me"), early);
+	assert.equal((await theirs.answerLook("me", early)).check, 401);
+	time += 5000;
+	await ask();
+
+	// one that plays on without being shown anything is caught
+	const hurried = new OwnSide([
+		at(900, 1)
+	], limits);
+	const waits = new OwnSide([
+		at(1, 900)
+	], limits);
+	const watched = new OtherSide([
+		at(900, 1)
+	], limits, waits, now);
+
+	for (let turn = 1; turn < 20; turn += 1) {
 		time += CHECK * TICK;
-		hurried.advance((check < 20
-			? 1
-			: 2) * CHECK * TICK);
+		hurried.playTurn();
+		waits.playTurn();
 
-		const look = watched.look();
-
-		if (look !== undefined) {
-			await watched.hearSealed(await hurried.answerLook("me", look));
+		if (turn >= 10) {
+			hurried.playTurn();
 		}
 
-		assert.ok(check >= 20 || watched.fault === undefined);
+		await watched.hearSealed(await hurried.answerLook("me", watched.look()));
+		assert.equal(watched.fault, turn > 10
+			? "it went on without waiting"
+			: undefined);
 	}
 
-	assert.equal(watched.fault, "its time goes faster than the clock");
+	// and one that did as this side was gone for a while isn't, as this one stood still until then
+	const back = new OtherSide([
+		at(900, 1)
+	], limits, waits, now);
 
-	// at 8 times the speed an answer has as long as ever to come, and one that's a second late is no sign of cheating
-	const fast = { ...clock, "real": () => time / 8, "speed": () => 8 };
-	const honest = new OwnSide([at(900, 1)], limits);
-	const waited = new OtherSide([at(900, 1)], limits, mine, fast);
+	time += 10000;
+	waits.send([0], at(10, 900));
+	waits.playTurn();
 
-	for (const late of [0, 0, 0, 1000, 0, 0]) {
-		time += 2000 * 8;
-		honest.advance(2000 * 8);
+	const [stood] = waits.places();
 
-		const sealed = await honest.answerLook("me", waited.look());
-
-		time += late * 8;
-		honest.advance(late * 8);
-		assert.equal(waited.look(), undefined);
-		await waited.hearSealed(sealed);
+	for (let turn = 0; turn < 40; turn += 1) {
+		hurried.playTurn();
 	}
 
-	assert.equal(waited.fault, undefined);
+	while (waits.latest !== hurried.latest) {
+		time += 10000;
+		await back.hearSealed(await hurried.answerLook("me", back.look()));
+	}
+
+	assert.equal(back.fault, undefined);
+	assert.deepEqual(waits.places().map(({ x, y }) => [x, y]), [
+		[stood.x, stood.y]
+	]);
+
+	// it goes onto the ground that's another's, which it was shown
+	const [holds, takes] = [
+		new OwnSide([
+			at(5, 5)
+		], limits),
+		new OwnSide([
+			at(7, 5)
+		], limits)
+	];
+	const taken = new OtherSide([
+		at(7, 5)
+	], limits, holds, now);
+
+	takes.send([0], at(5, 5));
+
+	for (let turn = 0; turn < 4; turn += 1) {
+		await taken.hearShown(await takes.answerSeen("me", await taken.hearSealed(await takes.answerLook("me", taken.look())), ["walker"]));
+		time += CHECK * TICK;
+		takes.playTurn();
+		holds.playTurn(taken.near());
+	}
+
+	await taken.hearShown(await takes.answerSeen("me", await taken.hearSealed(await takes.answerLook("me", taken.look())), ["walker"]));
+	assert.equal(taken.fault, "unit 1: it went onto ground that wasn't its own");
 
 	// it walks through what's in sight, and its page doesn't say so
 	theirs.send([0], at(10, 1), 120);
@@ -507,4 +764,27 @@ if (isEntry(import.meta)) {
 	// once it's shown, what it did says where it had been
 	assert.deepEqual(await look(), { "came": [], "went": [] });
 	assert.match(seen.fault, /was in sight before/);
+
+	// one that sees far is shown what another there isn't
+	for (const [kind, came] of [
+		["walker", []],
+		[
+			"lookout",
+			[0]
+		]
+	] as const) {
+		const scout = new OwnSide([
+			at(12, 1, kind)
+		], limits);
+		const post = new OwnSide([
+			at(20, 1)
+		], limits);
+		const found = new OtherSide([
+			at(20, 1)
+		], limits, scout, now);
+
+		const asked = await found.hearSealed(await post.answerLook("me", found.look()));
+
+		assert.deepEqual((await found.hearShown(await post.answerSeen("me", asked, [kind]))).came, came);
+	}
 }

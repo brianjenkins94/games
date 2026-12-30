@@ -74,6 +74,8 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 
 	await drag(blue, [30, 30], [1240, 670]);
 	await drag(blue, to);
+	// (what's sent goes from the next turn, which is a second on at this speed, at most)
+	await expect.poll(async () => (await blues(blue))[0] - start[0], SOON).toBeGreaterThan(1);
 
 	let began = performance.now();
 	const [from] = await blues(blue);
@@ -87,7 +89,8 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 
 	began = performance.now();
 	await speedOf(blue).selectOption("8");
-	await expect.poll(async () => Math.abs((await blues(blue))[0] - to[0]), SOON).toBeLessThan(30);
+	// (a group rests in line with the tiles, so half of one off, 32 pixels, at most)
+	await expect.poll(async () => Math.abs((await blues(blue))[0] - to[0]), SOON).toBeLessThan(36);
 	// (half the time a quarter would take: a page in the editor is busy, and game.ts holds the speed itself)
 	expect(performance.now() - began).toBeLessThan(1000 * 440 / (SPEED / 4) / 2);
 
@@ -101,7 +104,8 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 	await blue.waitForTimeout(300);
 	expect(await blues(blue)).toEqual(paused);
 
-	for (let step = 0; step < 10; step += 1) {
+	// (5 of them at most before what's sent goes)
+	for (let step = 0; step < 15; step += 1) {
 		await blue.locator("#step").click();
 	}
 
@@ -110,7 +114,7 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 	const stepped = paused[0] - (await blues(blue))[0];
 
 	expect(stepped).toBeGreaterThan(40);
-	expect(stepped).toBeLessThan(62);
+	expect(stepped).toBeLessThan(92);
 
 	// a reload comes back to its seat, and to the match as it was
 	await blue.reload();

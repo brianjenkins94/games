@@ -1,6 +1,8 @@
+import type { Shape } from "./shape";
 import type { Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
 import { PIECE } from "../phaser/pieces";
+import { nearest, octagon, outside, sum } from "./shape";
 import { distance, FP } from "./simulation";
 
 // How far into what blocks one may be, in pixels, as every step is rounded: less for a way as it's found than for one
@@ -13,57 +15,79 @@ export function apart(one: Place, other: Place): number {
 	return Math.abs(one.x - other.x) + Math.abs(one.y - other.y);
 }
 
-// How near a straight line comes to a place, which is at one of its ends, or level with it.
-export function nearest(from: Place, to: Place, place: Place): number {
-	const dx = to.x - from.x;
-	const dy = to.y - from.y;
-	const away = (part: number) => Math.abs(from.x + dx * part - place.x) + Math.abs(from.y + dy * part - place.y);
-	const level = (each: number) => away(Math.min(Math.max(each, 0), 1));
-
-	return Math.min(
-		away(0),
-		away(1),
-		dx === 0
-			? Infinity
-			: level((place.x - from.x) / dx),
-		dy === 0
-			? Infinity
-			: level((place.y - from.y) / dy)
-	);
-}
-
-// What can be stood on, by the piece: each open tile has the number of the area it's in, which is what can be reached
-// from it without leaving its piece, and one that's blocked has none. Everything is as wide as its tile with the corners
-// cut off, so two touch when their middles are a tile apart, across and down together.
+// What can be stood on by one of a shape, by the piece: each open tile has the number of the area it's in, which is what
+// can be reached from it without leaving its piece, and one that can't be stood on has none. What blocks is as wide as
+// its tile with the corners cut off, a diamond. One an even number of tiles wide stands where tiles meet, not in the
+// middle of one, or it couldn't go through a gap just as wide as it is.
 export class Ground {
 	readonly across: number;
 	readonly down: number;
+	readonly shape: Shape;
 	readonly tile: number;
 
 	private readonly beside = new Map<number, number[]>();
-	private readonly blocks: (column: number, row: number) => boolean;
+	private readonly fitted = new Map<string, Ground>();
+	private readonly isOpen: (column: number, row: number) => boolean;
 	private readonly pieces = new Map<number, Uint8Array>();
+	// What blocks, by the tile.
+	private readonly tiles: Ground;
+	// How near the middle of what blocks one can't be.
+	private readonly room: Shape;
+	private readonly off: number;
 
-	constructor({ height, tilewidth, width }: { "height": number; "tilewidth": number; "width": number }, blocks: (column: number, row: number) => boolean) {
+	constructor({ height, tilewidth, width }: { "height": number; "tilewidth": number; "width": number }, blocks: (column: number, row: number) => boolean, fits?: { "shape": Shape; "tiles": Ground }) {
 		this.across = width;
 		this.down = height;
 		this.tile = tilewidth;
-		this.blocks = blocks;
+		this.shape = fits?.shape ?? octagon(tilewidth);
+		this.tiles = fits?.tiles ?? this;
+		this.room = sum(this.shape, octagon(tilewidth));
+		this.off = Math.ceil(2 * this.shape.w / (tilewidth * FP)) % 2 === 1
+			? 0.5
+			: 0;
+		this.isOpen = fits === undefined
+			? (column, row) => !blocks(column, row)
+			: (column, row) => this.canStand(this.middleOf(column, row));
 	}
 
 	private get piecesAcross(): number {
 		return Math.ceil(this.across / PIECE);
 	}
 
+	// The same ground, for one of another shape, as wide as it's high.
+	fitting(shape: Shape): Ground {
+		if (this.tiles !== this) {
+			return this.tiles.fitting(shape);
+		}
+
+		const { d, h, w } = shape;
+		const key = [w, h, d].join(" ");
+		const quarter = this.tile * FP / 4;
+
+		if (!this.fitted.has(key)) {
+			// (all that stands is on a grid of quarter tiles, and so are the sides of what's around it, or there'd be gaps that
+			// are clear at two places side by side and not between them)
+			if (w !== h || [w, d].some((each) => each <= 0 || each % quarter !== 0) || w + h - d < quarter) {
+				throw new Error("Unable to fit a shape that isn't square, in half tiles, with a quarter or more off its corners.");
+			}
+
+			this.fitted.set(key, key === [this.shape.w, this.shape.h, this.shape.d].join(" ")
+				? this
+				: new Ground({ "height": this.down, "tilewidth": this.tile, "width": this.across }, undefined, { "shape": shape, "tiles": this }));
+		}
+
+		return this.fitted.get(key);
+	}
+
 	tileAt({ x, y }: Place): [number, number] {
 		return [
-			Math.floor(x / (this.tile * FP)),
-			Math.floor(y / (this.tile * FP))
+			Math.floor(x / (this.tile * FP) - this.off + 0.5),
+			Math.floor(y / (this.tile * FP) - this.off + 0.5)
 		];
 	}
 
 	middleOf(column: number, row: number): Place {
-		return { "x": (column + 0.5) * this.tile * FP, "y": (row + 0.5) * this.tile * FP };
+		return { "x": (column + this.off) * this.tile * FP, "y": (row + this.off) * this.tile * FP };
 	}
 
 	// 0 where it's blocked, or off the map.
@@ -111,40 +135,61 @@ export class Ground {
 	}
 
 	// (a corner of a tile that blocks can be stood on, as it's cut off)
-	canStand(place: Place): boolean {
-		const at = this.tileAt(place);
+	canStand({ x, y }: Place): boolean {
+		const { room, tiles } = this;
 
-		return [at, ...this.tilesAround(...at)].every((tile) => this.areaAt(...tile) !== 0 || apart(place, this.middleOf(...tile)) >= (this.tile - CHECKED) * FP);
+		for (let column = this.first(x - room.w); column <= this.last(x + room.w); column += 1) {
+			for (let row = this.first(y - room.h); row <= this.last(y + room.h); row += 1) {
+				const middle = tiles.middleOf(column, row);
+
+				if (outside(room, x - middle.x, y - middle.y) < -CHECKED * FP && tiles.areaAt(column, row) === 0) {
+					return false;
+				}
+			}
+		}
+
+		return true;
 	}
 
-	// The tile one's in, or the open one beside it for one at the corner of one that blocks.
-	openTileAt(place: Place): [number, number] {
+	// The nearest open one it can go straight to the middle of: its own, or one beside it for one at the corner of one that
+	// blocks.
+	openTileAt(place: Place): [number, number] | undefined {
 		const at = this.tileAt(place);
 
-		return [at, ...this.tilesAround(...at)].filter((tile) => this.areaAt(...tile) !== 0).sort((one, other) => apart(place, this.middleOf(...one)) - apart(place, this.middleOf(...other)))[0] ?? at;
+		return [
+			at,
+			...this.tilesAround(...at)
+		].filter((tile) => this.areaAt(...tile) !== 0).sort((one, other) => apart(place, this.middleOf(...one)) - apart(place, this.middleOf(...other))).find((tile) => this.canGo(place, this.middleOf(...tile)));
+	}
+
+	// The area one's in, or 0.
+	areaOf(place: Place): number {
+		const tile = this.openTileAt(place);
+
+		return tile === undefined
+			? 0
+			: this.areaAt(...tile);
 	}
 
 	// In a straight line, all the way.
 	canGo(from: Place, to: Place): boolean {
-		const wide = this.tile * FP;
+		const { room, tiles } = this;
 		const dx = to.x - from.x;
 		const dy = to.y - from.y;
 		const at = (part: number) => Math.min(Math.max(part, 0), 1);
-		const [first] = this.tileAt({ "x": Math.min(from.x, to.x), "y": 0 });
-		const [last] = this.tileAt({ "x": Math.max(from.x, to.x), "y": 0 });
 
-		for (let column = first - 1; column <= last + 1; column += 1) {
-			const { x } = this.middleOf(column, 0);
+		for (let column = this.first(Math.min(from.x, to.x) - room.w); column <= this.last(Math.max(from.x, to.x) + room.w); column += 1) {
+			const { x } = tiles.middleOf(column, 0);
 			const enters = dx === 0
 				? 0
-				: at((x - wide - from.x) / dx);
+				: at((x - room.w - from.x) / dx);
 			const leaves = dx === 0
 				? 1
-				: at((x + wide - from.x) / dx);
-			const rows = [enters, leaves].map((part) => Math.floor((from.y + dy * part) / wide));
+				: at((x + room.w - from.x) / dx);
+			const [one, other] = [from.y + dy * enters, from.y + dy * leaves];
 
-			for (let row = Math.min(...rows) - 1; row <= Math.max(...rows) + 1; row += 1) {
-				if (this.areaAt(column, row) === 0 && nearest(from, to, this.middleOf(column, row)) < (this.tile - FOUND) * FP) {
+			for (let row = this.first(Math.min(one, other) - room.h); row <= this.last(Math.max(one, other) + room.h); row += 1) {
+				if (tiles.areaAt(column, row) === 0 && nearest(from, to, tiles.middleOf(column, row), room) < -FOUND * FP) {
 					return false;
 				}
 			}
@@ -166,6 +211,15 @@ export class Ground {
 		];
 	}
 
+	// The first tile, and the last, whose middle is past a place.
+	private first(edge: number): number {
+		return Math.ceil(edge / (this.tile * FP) - 0.5);
+	}
+
+	private last(edge: number): number {
+		return Math.floor(edge / (this.tile * FP) - 0.5);
+	}
+
 	private areasOf(piece: number): Uint8Array {
 		if (!this.pieces.has(piece)) {
 			const left = piece % this.piecesAcross * PIECE;
@@ -174,7 +228,7 @@ export class Ground {
 				const column = left + index % PIECE;
 				const row = top + Math.floor(index / PIECE);
 
-				return column < this.across && row < this.down && !this.blocks(column, row);
+				return column < this.across && row < this.down && this.isOpen(column, row);
 			});
 			const areas = new Uint8Array(PIECE * PIECE);
 			let area = 0;
@@ -235,4 +289,66 @@ if (isEntry(import.meta)) {
 	assert.equal(ground.canStand(from(1, 1)), true);
 	assert.equal(ground.canStand({ "x": from(1, 1).x + 8 * FP, "y": from(1, 1).y }), false);
 	assert.equal(ground.canStand({ "x": 20 * FP, "y": from(0, 3).y }), false);
+
+	// one two tiles wide goes through a gap of two, and not one of one
+	const gaps = groundOf([
+		"....#....",
+		"....#....",
+		".........",
+		".........",
+		"....#....",
+		".........",
+		"....#....",
+		"....#...."
+	]);
+	const wide = gaps.fitting(octagon(128, 128, 32));
+
+	assert.equal(wide.canGo(wide.middleOf(2, 3), wide.middleOf(7, 3)), true);
+	assert.equal(wide.canStand({ "x": gaps.middleOf(4, 5).x, "y": gaps.middleOf(4, 5).y }), false);
+
+	// whatever its shape, all that can be stood on side by side can be gone between, or a way would go through something
+	for (const shape of [
+		octagon(32),
+		octagon(64),
+		octagon(96, 96, 32),
+		octagon(128),
+		octagon(128, 128, 32),
+		octagon(192, 192, 32)
+	]) {
+		const wood = groundOf(Array.from({ "length": 60 }, (_, row) => Array.from({ "length": 60 }, (__, column) => (Math.abs(Math.sin(column * 127.1 + row * 311.7) * 43758.5) % 1 > 0.85
+			? "#"
+			: ".")).join(""))).fitting(shape);
+		let steps = 0;
+
+		for (let row = 0; row < 60; row += 1) {
+			for (let column = 0; column < 60; column += 1) {
+				for (const beside of wood.tilesAround(column, row)) {
+					if (wood.areaAt(column, row) !== 0 && wood.areaAt(...beside) !== 0) {
+						steps += 1;
+						assert.equal(wood.canGo(wood.middleOf(column, row), wood.middleOf(...beside)), true, `${JSON.stringify(shape)}: ${String(column)}, ${String(row)} to ${beside.join(", ")}`);
+					}
+				}
+			}
+		}
+
+		assert.ok(steps > 100, String(steps));
+
+		// (and on the grid of quarter tiles, which a search up close goes by)
+		const at = (column: number, row: number) => ({ "x": column * 16 * FP, "y": row * 16 * FP });
+
+		for (let row = 1; row < 120; row += 1) {
+			for (let column = 1; column < 120; column += 1) {
+				for (const [x, y] of [
+					[1, 0],
+					[0, 1],
+					[1, 1],
+					[1, -1]
+				]) {
+					if (wood.canStand(at(column, row)) && wood.canStand(at(column + x, row + y))) {
+						assert.equal(wood.canGo(at(column, row), at(column + x, row + y)), true, `${JSON.stringify(shape)}: a quarter, ${String(column)}, ${String(row)}`);
+					}
+				}
+			}
+		}
+	}
 }

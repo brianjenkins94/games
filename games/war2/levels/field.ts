@@ -1,15 +1,13 @@
-import { BLOCKS, Tilemap } from "../../../util/phaser/Tilemap";
+import { BLOCKS, ofKind, Tilemap } from "../../../util/phaser/Tilemap";
 
 const _ = undefined;
 
 export const field = new Tilemap(1024, 1024, 64, 64);
 
-const GRASS = 1;
-const FLOWERS = 4;
-const PEBBLES = 5;
-const TREES = 6;
-const WATER = 7;
-const ROCK = 8;
+const [GRASS, FLOWERS, PEBBLES, TREES, WATER, ROCK] = [1, 2, 3, 4, 5, 6];
+// (each team has the same, red's three on from blue's)
+const [FOOTMAN, ARCHER, KNIGHT] = [7, 8, 9];
+const RED = 3;
 
 // The same for a place each time, for every player, and nothing like its neighbours': from 0 up to 1.
 function chance(column: number, row: number, kind = 0) {
@@ -56,107 +54,34 @@ function groundAt(column: number, row: number) {
 }
 
 field.addTileset("grass", new URL("../assets/sprites/grass.svg", import.meta.url).toString());
-field.addTileset("blue", new URL("../assets/sprites/blue.svg", import.meta.url).toString());
-field.addTileset("red", new URL("../assets/sprites/red.svg", import.meta.url).toString());
-
 field.addTileset("flowers", new URL("../assets/sprites/flowers.svg", import.meta.url).toString());
 field.addTileset("pebbles", new URL("../assets/sprites/pebbles.svg", import.meta.url).toString());
 field.addTileset("trees", new URL("../assets/sprites/trees.svg", import.meta.url).toString(), BLOCKS);
 field.addTileset("water", new URL("../assets/sprites/water.svg", import.meta.url).toString(), BLOCKS);
 field.addTileset("rock", new URL("../assets/sprites/rock.svg", import.meta.url).toString(), BLOCKS);
 
+field.addTileset("blue footman", new URL("../assets/sprites/blue-footman.svg", import.meta.url).toString(), ofKind("footman"));
+field.addTileset("blue archer", new URL("../assets/sprites/blue-archer.svg", import.meta.url).toString(), ofKind("archer"));
+field.addTileset("blue knight", new URL("../assets/sprites/blue-knight.svg", import.meta.url).toString(), ofKind("knight"));
+
+field.addTileset("red footman", new URL("../assets/sprites/red-footman.svg", import.meta.url).toString(), ofKind("footman"));
+field.addTileset("red archer", new URL("../assets/sprites/red-archer.svg", import.meta.url).toString(), ofKind("archer"));
+field.addTileset("red knight", new URL("../assets/sprites/red-knight.svg", import.meta.url).toString(), ofKind("knight"));
+
 field.addPieces("ground", groundAt);
 
 field.addObjectLayer("units")
 	.bitblt(504, 509, [
-		[
-			2,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			3
-		],
-		[
-			_,
-			2,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			3,
-			_
-		],
-		[
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_
-		],
-		[
-			_,
-			2,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			3,
-			_
-		],
-		[
-			2,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			_,
-			3
-		]
-	]);
+		[FOOTMAN, _],
+		[_, KNIGHT],
+		[_, _],
+		[_, FOOTMAN],
+		[ARCHER, _]
+	], "blue")
+	.bitblt(518, 509, [
+		[_, RED + FOOTMAN],
+		[RED + KNIGHT, _],
+		[_, _],
+		[RED + FOOTMAN, _],
+		[_, RED + ARCHER]
+	], "red");

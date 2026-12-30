@@ -1,10 +1,12 @@
 import type { Ground } from "./ground";
+import type { Shape } from "./shape";
 import type { Body, Move, Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
 import { digest } from "./sight";
 import { FP, run } from "./simulation";
 
-// Each side seals its moves this often, in ticks, and is asked what the other sees.
+// A turn, in ticks. After each, a side seals its moves and is asked what the other sees, and neither plays the next until
+// it's been shown.
 export const CHECK = 5;
 
 // From which check on a key seals a unit's moves.
@@ -12,13 +14,11 @@ export interface Key { "from": number; "key": string }
 
 export interface Told { "moves": Move[]; "keys": Key[] }
 
-export interface Limits {
-	"ground": Ground;
-	// (in tiles)
-	"sight": number;
-	// (in pixels a second)
-	"speed": number;
-}
+// How fast it goes, in pixels a second, how far it sees, in tiles, and how big it is.
+export interface Kind { "speed": number; "sight": number; "shape": Shape }
+
+// What everyone's units are held to.
+export interface Limits { "ground": Ground; "kinds": Record<string, Kind> }
 
 // What another has of a unit: how it was when last shown, and every seal since, as one.
 export interface Known { "check": number; "body": Body; "seals": string }
@@ -53,7 +53,9 @@ export async function addSeal(seals: string, next: string): Promise<string> {
 }
 
 // What's wrong with what's told of a unit from when it was known up to `check`, or how it is by then.
-export async function follow({ body, seals, "check": known }: Known, told: Told, check: number, { ground, speed: fastest }: Limits, onCheck?: (check: number, place: Place) => string | undefined): Promise<{ "body"?: Body; "fault"?: string }> {
+export async function follow({ body, seals, "check": known }: Known, told: Told, check: number, { "ground": tiles, kinds }: Limits, kind: string, onCheck?: (check: number, place: Place) => string | undefined): Promise<{ "body"?: Body; "fault"?: string }> {
+	const { shape, "speed": fastest } = kinds[kind];
+	const ground = tiles.fitting(shape);
 	let last = known * CHECK;
 	let expected = "";
 
@@ -66,8 +68,8 @@ export async function follow({ body, seals, "check": known }: Known, told: Told,
 			return { "fault": "it was sent off the field" };
 		}
 
-		if (!(speed > 0 && speed <= fastest)) {
-			return { "fault": `it went at ${String(speed)}, and ${String(fastest)} is as fast as one goes` };
+		if (!(speed >= 0 && speed <= fastest)) {
+			return { "fault": `it went at ${String(speed)}, and ${String(fastest)} is as fast as a ${kind} goes` };
 		}
 
 		last = at;
@@ -101,6 +103,7 @@ if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 
 	const { groundOf } = await import("./ground");
+	const { octagon } = await import("./shape");
 
 	const limits = {
 		"ground": groundOf([
@@ -108,8 +111,23 @@ if (isEntry(import.meta)) {
 			"...#..",
 			"......"
 		]),
-		"sight": 4,
-		"speed": 120
+		"kinds": {
+			"walker": {
+				"speed": 120,
+				"sight": 4,
+				"shape": octagon(64)
+			},
+			"rider": {
+				"speed": 600,
+				"sight": 4,
+				"shape": octagon(64)
+			},
+			"wagon": {
+				"speed": 120,
+				"sight": 4,
+				"shape": octagon(128)
+			}
+		}
 	};
 	const start = { "x": 32 * FP, "y": 32 * FP };
 	const move = (at: number, x: number, y: number, speed = 120): Move => ({
@@ -152,7 +170,7 @@ if (isEntry(import.meta)) {
 	};
 	const known = await sealed(honest, 4);
 
-	assert.deepEqual(await follow(known, honest, 4, limits), {
+	assert.deepEqual(await follow(known, honest, 4, limits, "walker"), {
 		"body": run(start, honest.moves, 0, 20)
 	});
 
@@ -169,7 +187,7 @@ if (isEntry(import.meta)) {
 			move(7, 60, 60)
 		]
 	]) {
-		assert.match((await follow(known, { "moves": moves, "keys": keys }, 4, limits)).fault, /sealed/);
+		assert.match((await follow(known, { "moves": moves, "keys": keys }, 4, limits, "walker")).fault, /sealed/);
 	}
 
 	// sealed honestly, but not a move a unit has
@@ -180,7 +198,19 @@ if (isEntry(import.meta)) {
 		"keys": keys
 	};
 
-	assert.match((await follow(await sealed(fast, 4), fast, 4, limits)).fault, /as fast as one goes/);
+	assert.match((await follow(await sealed(fast, 4), fast, 4, limits, "rider")).fault, /600 is as fast as a rider goes/);
+
+	// what one kind can do another can't: go so fast, or so near what blocks
+	const quick = {
+		"moves": [
+			move(2, 60, 0, 600)
+		],
+		"keys": keys
+	};
+
+	assert.equal((await follow(await sealed(quick, 4), quick, 4, limits, "rider")).fault, undefined);
+	assert.match((await follow(await sealed(quick, 4), quick, 4, limits, "walker")).fault, /120 is as fast as a walker goes/);
+	assert.match((await follow(known, honest, 4, limits, "wagon")).fault, /nothing can stand/);
 
 	// nor through what blocks, where it would have gone around
 	const through = {
@@ -191,6 +221,6 @@ if (isEntry(import.meta)) {
 		"keys": keys
 	};
 
-	assert.equal((await follow(await sealed(through, 6), through, 6, limits)).fault, undefined);
-	assert.match((await follow(await sealed(through, 12), through, 12, limits)).fault, /nothing can stand/);
+	assert.equal((await follow(await sealed(through, 6), through, 6, limits, "walker")).fault, undefined);
+	assert.match((await follow(await sealed(through, 12), through, 12, limits, "walker")).fault, /nothing can stand/);
 }

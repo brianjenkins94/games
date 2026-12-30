@@ -1,6 +1,6 @@
 import type { Hub, RtcLink, Transport } from "@brianjenkins94/hub";
 import type { Limits } from "./history";
-import type { Look, OtherState, OwnState, Sealed, Seen, Shown } from "./sides";
+import type { Look, OtherState, OwnState, Sealed, Seen, Shown, Start } from "./sides";
 import type { Place } from "./simulation";
 import { createHub, dataChannelTransport, joinLobby } from "@brianjenkins94/hub";
 import { linkPreviewHost, relayLoggerToHub, reportMetrics, watchPeerConnection } from "@brianjenkins94/observability";
@@ -65,10 +65,15 @@ export class Match {
 	private readonly others = new Map<string, { "team": string; "side": OtherSide }>();
 	private readonly teams: string[];
 	private readonly scene;
-	private readonly units: Record<string, { "thing": any; "start": Place }[]>;
+	private readonly units: Record<string, { "thing": any; "start": Start }[]>;
 	private readonly watching;
 	private advancedAt: number;
-	private busy = Promise.resolve();
+	// (what's said of this side, and of the others')
+	private readonly busy = {
+		"own": Promise.resolve(),
+		"others": Promise.resolve()
+	};
+
 	private drawnAt = Date.now();
 	// The match's own time, which goes as its host says.
 	private clock = {
@@ -118,14 +123,15 @@ export class Match {
 			"log": relayLoggerToHub(hub, name),
 			"metrics": reportMetrics(hub, { "source": name })
 		};
-		// (each is known by its place in the level, which every page has)
+		// (each is known by its place in the level, which every page has, and so is its kind)
 		this.units = Object.fromEntries(teams.map((team) => [
 			team,
 			scene.query(team).map((thing) => ({
 				"thing": thing,
 				"start": {
 					"x": Math.round(thing.x * FP),
-					"y": Math.round(thing.y * FP)
+					"y": Math.round(thing.y * FP),
+					"kind": kindOf(thing, limits)
 				}
 			}))
 		]));
@@ -147,10 +153,10 @@ export class Match {
 				this.follow(data as Seats);
 			}
 		});
-		this.hear("look", async (from, look) => { await this.answerLook(from, look as Look); });
-		this.hear("sealed", async (from, sealed) => { await this.hearSealed(from, sealed as Sealed); });
-		this.hear("seen", async (from, seen) => { await this.answerSeen(from, seen as Seen); });
-		this.hear("shown", async (from, shown) => { await this.hearShown(from, shown as Shown); });
+		this.hear("look", "own", async (from, look) => { await this.answerLook(from, look as Look); });
+		this.hear("sealed", "others", async (from, sealed) => { await this.hearSealed(from, sealed as Sealed); });
+		this.hear("seen", "own", async (from, seen) => { await this.answerSeen(from, seen as Seen); });
+		this.hear("shown", "others", async (from, shown) => { await this.hearShown(from, shown as Shown); });
 		matches.set(scene, this);
 	}
 
@@ -248,8 +254,8 @@ export class Match {
 			this.hub.publish(this.subject("here"), { "player": this.player, "code": this.code } satisfies Here);
 		}
 
-		// (a check's worth at a time, so no page is far ahead of the others)
-		if (this.hosting && this.steps > 0) {
+		// (a turn's worth at a time, once the last is played, so none is lost waiting for the others)
+		if (this.hosting && this.steps > 0 && this.own?.side.isBehind !== true) {
 			const ticks = Math.min(this.steps, CHECK);
 
 			this.steps -= ticks;
@@ -269,9 +275,7 @@ export class Match {
 			} satisfies Seats);
 		}
 
-		for (const [player, { side }] of this.others) {
-			this.tell("look", player, side.look());
-		}
+		this.ask();
 	}
 
 	// A side is simulated here as time passes, with a page hidden too, and drawn as it is.
@@ -284,18 +288,51 @@ export class Match {
 
 		this.advancedAt = now;
 		this.drawnAt += sinceDrawn;
-		this.own?.side.advance(elapsed, this.standing());
 
 		if (this.own !== undefined) {
+			this.own.side.pass(elapsed);
+			this.playTurns();
 			this.draw();
 		}
 
 		for (const { side, team } of this.others.values()) {
 			for (const [index, place] of side.places().entries()) {
 				if (place !== undefined) {
-					this.approach(this.units[team][index].thing, place, sinceDrawn * Math.max(1, this.speed));
+					const { start, thing } = this.units[team][index];
+
+					this.approach(thing, place, this.limits.kinds[start.kind].speed, sinceDrawn * Math.max(1, this.speed));
 				}
 			}
+		}
+	}
+
+	// Every page plays the same turn, each its own side, once each has shown the others what they have in sight. Nobody
+	// waits for one that's gone.
+	private playTurns() {
+		const { side } = this.own;
+		const others = [...this.others].map(([player, other]) => ({ "side": other.side, "isGone": performance.now() - this.heard.get(player) > GONE_AFTER }));
+		let hasPlayed = false;
+
+		while (side.isDue && others.every((other) => other.isGone || other.side.isShown)) {
+			side.playTurn(others.flatMap((other) => other.side.near(other.isGone)));
+			hasPlayed = true;
+		}
+
+		if (hasPlayed) {
+			this.ask();
+		}
+
+		for (const [player, look] of side.early) {
+			if (look.check <= side.latest) {
+				side.early.delete(player);
+				void this.answerLook(player, look);
+			}
+		}
+	}
+
+	private ask() {
+		for (const [player, { side }] of this.others) {
+			this.tell("look", player, side.look());
 		}
 	}
 
@@ -309,6 +346,11 @@ export class Match {
 
 	private goAt(speed: number, paused: boolean) {
 		if (speed !== this.speed || paused !== this.paused) {
+			if (paused) {
+				this.advance();
+				this.own?.side.pause();
+			}
+
 			this.clock = {
 				"at": Date.now(),
 				"time": this.now(),
@@ -447,26 +489,18 @@ export class Match {
 
 				this.others.set(player, {
 					"team": each,
-					"side": new OtherSide(this.units[each].map(({ start }) => start), this.limits, this.own.side, {
-						"now": () => this.now(),
-						"real": Date.now,
-						"speed": () => this.speed
-					}, this.kept?.others[player])
+					"side": new OtherSide(this.units[each].map(({ start }) => start), this.limits, this.own.side, Date.now, this.kept?.others[player])
 				});
+
+				if (!this.heard.has(player)) {
+					this.heard.set(player, performance.now());
+				}
 			}
 		}
 	}
 
-	private standing(): Place[] {
-		return [...this.others.values()].flatMap(({ side }) => side.standing());
-	}
-
 	private send(sent: any[], x: number, y: number, speed?: number) {
 		const units = sent.map((thing) => this.units[this.own?.team]?.findIndex((each) => each.thing === thing) ?? -1).filter((unit) => unit !== -1);
-
-		if (speed === undefined) {
-			throw new Error("Unable to move a unit in a match with no speed.");
-		}
 
 		if (units.length > 0) {
 			const { across, down, tile } = this.limits.ground;
@@ -474,18 +508,18 @@ export class Match {
 			this.own.side.send(units, {
 				"x": Math.round(Math.min(Math.max(x, 0), across * tile) * FP),
 				"y": Math.round(Math.min(Math.max(y, 0), down * tile) * FP)
-			}, speed, this.standing());
+			}, speed);
 			this.watching.log.debug(`${this.own.team} sends ${units.map((unit) => unit + 1).join(", ")} to ${String(Math.round(x))}, ${String(Math.round(y))}`);
 		}
 	}
 
 	// One at a time, in the order they came, as each goes on from the last.
-	private hear(topic: typeof TOPICS[number], listener: (from: string, message: unknown) => Promise<void>) {
+	private hear(topic: typeof TOPICS[number], whose: "others" | "own", listener: (from: string, message: unknown) => Promise<void>) {
 		this.hub.subscribe(this.subject(topic), (data) => {
 			const { from, message, to } = (data ?? {}) as Partial<Between>;
 
 			if (to === this.player && message !== undefined && message !== null && this.others.has(from)) {
-				this.busy = this.busy.then(async () => listener(from, message)).catch((error: unknown) => {
+				this.busy[whose] = this.busy[whose].then(async () => listener(from, message)).catch((error: unknown) => {
 					this.watching.log.warn(`Unable to read what ${from} sent: ${String(error)}`);
 				});
 			}
@@ -520,7 +554,7 @@ export class Match {
 	private async answerSeen(from: string, seen: Seen) {
 		const { team } = this.others.get(from);
 
-		this.tell("shown", from, await this.own?.side.answerSeen(from, seen, this.units[team].length));
+		this.tell("shown", from, await this.own?.side.answerSeen(from, seen, this.units[team].map(({ start }) => start.kind)));
 	}
 
 	private async hearShown(from: string, shown: Shown) {
@@ -547,16 +581,18 @@ export class Match {
 		}
 
 		this.save();
+		// (the next turn may be waiting for it)
+		this.advance();
 	}
 
-	private approach(thing, place: Place, elapsed: number) {
+	private approach(thing, place: Place, speed: number, elapsed: number) {
 		const dx = place.x / FP - thing.x;
 		const dy = place.y / FP - thing.y;
 		const left = Math.hypot(dx, dy);
 		// (twice as fast as one goes, to catch up with where it's just been said to be)
 		const part = left > CLOSE || left === 0
 			? 1
-			: Math.min(1, 2 * this.limits.speed * elapsed / 1000 / left);
+			: Math.min(1, 2 * speed * elapsed / 1000 / left);
 
 		Object.assign(thing, { "x": thing.x + dx * part, "y": thing.y + dy * part });
 	}
@@ -614,6 +650,16 @@ export class Match {
 			}
 		}
 	}
+}
+
+function kindOf(thing, { kinds }: Limits): string {
+	const kind = thing.getData("kind");
+
+	if (kinds[kind] === undefined) {
+		throw new Error(`Unable to find what kind of unit ${String(kind)} is.`);
+	}
+
+	return kind;
 }
 
 // (a page behind another has its timers held back, and a worker of its own doesn't)

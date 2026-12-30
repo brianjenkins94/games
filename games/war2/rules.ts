@@ -1,10 +1,26 @@
 import Phaser from "phaser";
 import { myTeam } from "../../util/match";
+import { octagon } from "../../util/match/shape";
 import { moveTo } from "../../util/phaser/things";
 
-export const SPEED = 120;
-// How far a unit sees, in tiles.
-export const SIGHT = 4;
+// How fast each goes, in pixels a second, how far it sees, in tiles, and how much room it takes, in pixels.
+export const kinds = {
+	"footman": {
+		"speed": 120,
+		"sight": 4,
+		"shape": octagon(64)
+	},
+	"archer": {
+		"speed": 120,
+		"sight": 6,
+		"shape": octagon(64)
+	},
+	"knight": {
+		"speed": 160,
+		"sight": 5,
+		"shape": octagon(64)
+	}
+};
 
 const TAP = 8;
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
@@ -37,7 +53,7 @@ function sendUnits(scene, pointer) {
 	const chosen = scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
 	const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
 
-	moveTo(chosen, x, y, SPEED);
+	moveTo(chosen, x, y);
 }
 
 // A drag chooses units, and so does a tap on one. A tap anywhere else sends those chosen there.

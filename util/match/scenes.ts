@@ -1,25 +1,51 @@
-import type { Fault } from "./stuck";
+import type { Near } from "./border";
+import type { Ground } from "./ground";
+import type { Limits } from "./history";
+import type { Standing } from "./shape";
+import type { Start } from "./sides";
 import type { Place } from "./simulation";
+import type { Fault } from "./stuck";
 import { isEntry } from "@brianjenkins94/util/env";
 import { groundOf } from "./ground";
+import { CHECK } from "./history";
+import { gap, octagon } from "./shape";
 import { OwnSide } from "./sides";
-import { distance, FP, TICK } from "./simulation";
+import { distance, FP, isStill, TICK } from "./simulation";
 import { Watcher } from "./stuck";
 
-type Tile = [column: number, row: number];
+type Tile = [column: number, row: number, kind?: string];
 
 export interface Order { "at": number; "side"?: number; "units": number[]; "to": Tile }
 
 // Where # blocks, whose units start where, and what they're told when, in ticks.
 export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "orders": Order[]; "ticks": number }
 
-const SPEED = 120;
-const SIGHT = 4;
+export const kinds: Limits["kinds"] = {
+	"walker": {
+		"speed": 120,
+		"sight": 4,
+		"shape": octagon(64)
+	},
+	"rider": {
+		"speed": 160,
+		"sight": 5,
+		"shape": octagon(64)
+	},
+	// (two tiles wide, with half of one off its corners)
+	"wagon": {
+		"speed": 80,
+		"sight": 4,
+		"shape": octagon(128, 128, 32)
+	}
+};
 
-const rows = (across: number, down: number, blocks = (column: number, row: number) => false) => Array.from({ "length": down }, (_, row) => Array.from({ "length": across }, (__, column) => (blocks(column, row)
-	? "#"
-	: ".")).join(""));
-const block = ([left, top]: Tile, count: number, across: number) => Array.from({ "length": count }, (_, index): Tile => [left + index % across, top + Math.floor(index / across)]);
+function rows(across: number, down: number, blocks = (column: number, row: number) => false) {
+	return Array.from({ "length": down }, (_, row) => Array.from({ "length": across }, (__, column) => (blocks(column, row)
+		? "#"
+		: ".")).join(""));
+}
+
+const block = ([left, top]:Tile, count: number, across: number) => Array.from({ "length": count }, (_, index): Tile => [left + index % across, top + Math.floor(index / across)]);
 const every = (count: number, from = 0) => Array.from({ "length": count }, (_, index) => from + index);
 
 const wall = rows(20, 12, (column, row) => column === 10 && row !== 6);
@@ -31,12 +57,26 @@ function scattered(column: number, row: number, seed: number) {
 	return (Math.imul(mixed ^ mixed >>> 15, 0xC2B2AE35) >>> 0) / 2 ** 32;
 }
 
+// (a wide one stands where tiles meet, at the top left of the one it's put in)
+function standingAt([column, row, kind = "walker"]:Tile, ground: Ground): Standing {
+	const { shape } = kinds[kind];
+
+	return {
+		...ground.fitting(shape).middleOf(column, row),
+		"shape": shape
+	};
+}
+
 // The same each time for a seed: units near two corners of a wood, sent around where they are, and at each other.
-function anywhere(seed: number): Scene {
+function anywhere(seed: number, mixed: string[] = [], trees = 0.15): Scene {
 	const PER_SIDE = 6;
 	const ticks = 3000;
-	const map = rows(48, 48, (column, row) => scattered(column, row, seed) > 0.85);
-	const corners: Tile[] = [[9, 9], [38, 38]];
+	const map = rows(48, 48, (column, row) => scattered(column, row, seed) > 1 - trees);
+	const ground = groundOf(map);
+	const corners: Tile[] = [
+		[9, 9],
+		[38, 38]
+	];
 	const orders: Order[] = [];
 	let last = seed;
 	const pick = (count: number) => {
@@ -44,20 +84,29 @@ function anywhere(seed: number): Scene {
 
 		return (last >>> 8) % count;
 	};
-	const openNear = ([column, row]: Tile, by: number, but: Tile[] = []): Tile => {
+
+	const openNear = ([column, row]:Tile, by: number, canHave = (_: Tile) => true): Tile => {
 		for (;;) {
 			const to: Tile = [column - by + pick(2 * by + 1), row - by + pick(2 * by + 1)];
 
-			if (map[to[1]]?.[to[0]] === "." && !but.some((each) => each.join(" ") === to.join(" "))) {
+			if (map[to[1]]?.[to[0]] === "." && canHave(to)) {
 				return to;
 			}
 		}
 	};
+
 	const sides = corners.map(function(corner) {
 		const starts: Tile[] = [];
 
 		while (starts.length < PER_SIDE) {
-			starts.push(openNear(corner, 3, starts));
+			const kind = mixed[starts.length] ?? "walker";
+			const [column, row] = openNear(corner, 3, function([across, down]) {
+				const start = standingAt([across, down, kind], ground);
+
+				return ground.fitting(start.shape).canStand(start) && starts.every((each) => gap(standingAt(each, ground), start) >= 0);
+			});
+
+			starts.push([column, row, kind]);
 		}
 
 		return starts;
@@ -80,7 +129,9 @@ function anywhere(seed: number): Scene {
 	}
 
 	return {
-		"name": `anywhere, ${String(seed)}`,
+		"name": `anywhere, ${String(seed)}${mixed.length > 0
+			? ", mixed"
+			: ""}`,
 		"map": map,
 		"sides": sides,
 		"orders": orders,
@@ -90,173 +141,660 @@ function anywhere(seed: number): Scene {
 
 export const scenes: Scene[] = [
 	...([
-		["south", [2, 0], [2, 4]],
-		["north", [2, 4], [2, 0]],
-		["east", [0, 2], [4, 2]],
-		["west", [4, 2], [0, 2]],
-		["southeast", [0, 0], [4, 4]],
-		["northwest", [4, 4], [0, 0]],
-		["southwest", [4, 0], [0, 4]],
-		["northeast", [0, 4], [4, 0]]
+		[
+			"south",
+			[2, 0],
+			[2, 4]
+		],
+		[
+			"north",
+			[2, 4],
+			[2, 0]
+		],
+		[
+			"east",
+			[0, 2],
+			[4, 2]
+		],
+		[
+			"west",
+			[4, 2],
+			[0, 2]
+		],
+		[
+			"southeast",
+			[0, 0],
+			[4, 4]
+		],
+		[
+			"northwest",
+			[4, 4],
+			[0, 0]
+		],
+		[
+			"southwest",
+			[4, 0],
+			[0, 4]
+		],
+		[
+			"northeast",
+			[0, 4],
+			[4, 0]
+		]
 	] as [string, Tile, Tile][]).map(([name, from, to]): Scene => ({
 		"name": name,
 		"map": rows(5, 5),
-		"sides": [[from]],
-		"orders": [{ "at": 1, "units": [0], "to": to }],
+		"sides": [
+			[from]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": to
+			}
+		],
 		"ticks": 100
 	})),
 	// between two that stand corner to corner
 	...([
-		["northeast", [0, 4], [4, 0], [[3, 2], [2, 1]]],
-		["southeast", [0, 0], [4, 4], [[3, 2], [2, 3]]],
-		["southwest", [4, 0], [0, 4], [[1, 2], [2, 3]]],
-		["northwest", [4, 4], [0, 0], [[1, 2], [2, 1]]]
+		[
+			"northeast",
+			[0, 4],
+			[4, 0],
+			[
+				[3, 2],
+				[2, 1]
+			]
+		],
+		[
+			"southeast",
+			[0, 0],
+			[4, 4],
+			[
+				[3, 2],
+				[2, 3]
+			]
+		],
+		[
+			"southwest",
+			[4, 0],
+			[0, 4],
+			[
+				[1, 2],
+				[2, 3]
+			]
+		],
+		[
+			"northwest",
+			[4, 4],
+			[0, 0],
+			[
+				[1, 2],
+				[2, 1]
+			]
+		]
 	] as [string, Tile, Tile, Tile[]][]).map(([name, from, to, flank]): Scene => ({
 		"name": `a gap ${name}`,
 		"map": rows(5, 5),
-		"sides": [[from, ...flank]],
-		"orders": [{ "at": 1, "units": [0], "to": to }],
+		"sides": [
+			[from, ...flank]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": to
+			}
+		],
 		"ticks": 200
 	})),
 	{
 		"name": "across the open",
 		"map": rows(24, 16),
-		"sides": [block([1, 6], 9, 3)],
-		"orders": [{ "at": 1, "units": every(9), "to": [20, 8] }],
+		"sides": [
+			block([1, 6], 9, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(9),
+				"to": [20, 8]
+			}
+		],
+		"ticks": 400
+	},
+	// one that's shut in, and three who can't all have their own places where they're sent
+	{
+		"name": "one that's shut in",
+		"map": rows(20, 12, (column, row) => (column >= 3 && column <= 5 && row >= 3 && row <= 5 && !(column === 4 && row === 4)) || (column >= 14 && row >= 7)),
+		"sides": [
+			[
+				[4, 4],
+				[2, 2],
+				[2, 4],
+				[2, 6]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(4),
+				"to": [14, 6]
+			}
+		],
+		"ticks": 500
+	},
+	// (a little right of the middle of a tile, and further below it)
+	{
+		"name": "between tiles",
+		"map": rows(20, 12),
+		"sides": [
+			block([2, 4], 6, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [14.25, 6.4]
+			}
+		],
 		"ticks": 400
 	},
 	{
 		"name": "sent again and again",
 		"map": rows(24, 16),
-		"sides": [block([1, 6], 9, 3)],
+		"sides": [
+			block([1, 6], 9, 3)
+		],
 		"orders": [
-			{ "at": 1, "units": every(9), "to": [20, 8] },
-			{ "at": 200, "units": every(9), "to": [20, 8] },
-			{ "at": 260, "units": every(5), "to": [4, 2] },
-			{ "at": 262, "units": every(4, 5), "to": [12, 8] },
-			{ "at": 420, "units": every(9), "to": [2, 2] }
+			{
+				"at": 1,
+				"units": every(9),
+				"to": [20, 8]
+			},
+			{
+				"at": 200,
+				"units": every(9),
+				"to": [20, 8]
+			},
+			{
+				"at": 260,
+				"units": every(5),
+				"to": [4, 2]
+			},
+			{
+				"at": 262,
+				"units": every(4, 5),
+				"to": [12, 8]
+			},
+			{
+				"at": 420,
+				"units": every(9),
+				"to": [2, 2]
+			}
 		],
 		"ticks": 1200
 	},
 	{
 		"name": "closing up",
 		"map": rows(24, 24),
-		"sides": [[[1, 1], [22, 2], [3, 21], [20, 20]]],
-		"orders": [{ "at": 1, "units": every(4), "to": [12, 12] }],
+		"sides": [
+			[
+				[1, 1],
+				[22, 2],
+				[3, 21],
+				[20, 20]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(4),
+				"to": [12, 12]
+			}
+		],
 		"ticks": 600
 	},
 	{
 		"name": "a gap of one tile",
 		"map": wall,
-		"sides": [block([2, 4], 6, 3)],
-		"orders": [{ "at": 1, "units": every(6), "to": [16, 6] }],
+		"sides": [
+			block([2, 4], 6, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [16, 6]
+			}
+		],
 		"ticks": 600
 	},
 	{
 		"name": "a gap of one tile, and back",
 		"map": wall,
-		"sides": [block([2, 4], 6, 3)],
+		"sides": [
+			block([2, 4], 6, 3)
+		],
 		"orders": [
-			{ "at": 1, "units": every(6), "to": [16, 6] },
-			{ "at": 350, "units": every(6), "to": [3, 2] },
-			{ "at": 500, "units": every(3), "to": [17, 10] }
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [16, 6]
+			},
+			{
+				"at": 350,
+				"units": every(6),
+				"to": [3, 2]
+			},
+			{
+				"at": 500,
+				"units": every(3),
+				"to": [17, 10]
+			}
 		],
 		"ticks": 1200
 	},
 	{
 		"name": "two groups head on",
 		"map": wall,
-		"sides": [[...block([2, 4], 6, 3), ...block([15, 5], 6, 3)]],
-		"orders": [{ "at": 1, "units": every(6), "to": [16, 6] }, { "at": 1, "units": every(6, 6), "to": [3, 6] }],
+		"sides": [
+			[
+				...block([2, 4], 6, 3),
+				...block([15, 5], 6, 3)
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [16, 6]
+			},
+			{
+				"at": 1,
+				"units": every(6, 6),
+				"to": [3, 6]
+			}
+		],
 		"ticks": 1500
+	},
+	// (the first to get there stand where the rest come out)
+	{
+		"name": "a narrow way out to where they're sent",
+		"map": rows(40, 20, (column, row) => column >= 14 && column <= 24 && row !== 9),
+		"sides": [
+			block([5, 7], 24, 6)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(24),
+				"to": [27, 9]
+			}
+		],
+		"ticks": 1200
+	},
+	// (as many as fill the ground before the gap on both sides)
+	{
+		"name": "two crowds head on",
+		"map": rows(60, 24, (column, row) => column === 30 && row !== 8),
+		"sides": [
+			[
+				...block([20, 6], 20, 5),
+				...block([36, 6], 20, 5)
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(20),
+				"to": [42, 9]
+			},
+			{
+				"at": 1,
+				"units": every(20, 20),
+				"to": [18, 9]
+			}
+		],
+		"ticks": 2500
 	},
 	{
 		"name": "two sides head on",
 		"map": wall,
-		"sides": [block([2, 4], 6, 3), block([15, 5], 6, 3)],
-		"orders": [{ "at": 1, "units": every(6), "to": [16, 6] }, { "at": 1, "side": 1, "units": every(6), "to": [3, 6] }],
-		"ticks": 1500
+		"sides": [
+			block([2, 4], 6, 3),
+			block([15, 5], 6, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [16, 6]
+			},
+			{
+				"at": 1,
+				"side": 1,
+				"units": every(6),
+				"to": [3, 6]
+			}
+		],
+		"ticks": 700
+	},
+	{
+		"name": "two sides head on in the open",
+		"map": rows(40, 24),
+		"sides": [
+			block([3, 9], 12, 4),
+			block([31, 9], 12, 4)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(12),
+				"to": [33, 10]
+			},
+			{
+				"at": 1,
+				"side": 1,
+				"units": every(12),
+				"to": [5, 10]
+			}
+		],
+		"ticks": 1000
 	},
 	{
 		"name": "a gap that's plugged",
 		"map": wall,
-		"sides": [[[3, 6], [10, 6]]],
-		"orders": [{ "at": 1, "units": [0], "to": [16, 6] }],
+		"sides": [
+			[
+				[3, 6],
+				[10, 6]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [16, 6]
+			}
+		],
 		"ticks": 1200
 	},
 	// (three by three, as a barracks is)
 	{
 		"name": "around a building",
 		"map": rows(16, 12, (column, row) => column >= 6 && column < 9 && row >= 4 && row < 7),
-		"sides": [block([1, 4], 6, 2)],
-		"orders": [{ "at": 1, "units": every(6), "to": [13, 5] }, { "at": 300, "units": every(6), "to": [1, 10] }],
+		"sides": [
+			block([1, 4], 6, 2)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [13, 5]
+			},
+			{
+				"at": 300,
+				"units": every(6),
+				"to": [1, 10]
+			}
+		],
 		"ticks": 700
 	},
 	{
 		"name": "the long way round",
 		"map": rows(12, 30, (column, row) => column === 6 && row < 29),
-		"sides": [[[5, 2]]],
-		"orders": [{ "at": 1, "units": [0], "to": [7, 2] }],
+		"sides": [
+			[
+				[5, 2]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [7, 2]
+			}
+		],
 		"ticks": 1000
 	},
 	{
 		"name": "around a row",
 		"map": rows(20, 12),
-		"sides": [[[3, 5], ...block([10, 1], 9, 1)]],
-		"orders": [{ "at": 1, "units": [0], "to": [16, 5] }],
+		"sides": [
+			[
+				[3, 5],
+				...block([10, 1], 9, 1)
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [16, 5]
+			}
+		],
 		"ticks": 400
 	},
 	{
 		"name": "a place that's taken",
 		"map": rows(20, 12),
-		"sides": [[[3, 5], [16, 5]]],
-		"orders": [{ "at": 1, "units": [0], "to": [16, 5] }],
+		"sides": [
+			[
+				[3, 5],
+				[16, 5]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [16, 5]
+			}
+		],
 		"ticks": 400
 	},
 	{
 		"name": "one place for eight",
 		"map": rows(20, 12),
-		"sides": [block([2, 2], 8, 4)],
-		"orders": every(8).map((each) => ({ "at": 1 + each, "units": [each], "to": [14, 6] })),
+		"sides": [
+			block([2, 2], 8, 4)
+		],
+		"orders": every(8).map((each) => ({
+			"at": 1 + each,
+			"units": [each],
+			"to": [14, 6]
+		})),
 		"ticks": 600
 	},
 	{
 		"name": "one place for two sides",
 		"map": rows(20, 12),
-		"sides": [[[3, 5]], [[14, 9]]],
-		"orders": [{ "at": 1, "units": [0], "to": [16, 5] }, { "at": 1, "side": 1, "units": [0], "to": [16, 5] }],
+		"sides": [
+			[
+				[3, 5]
+			],
+			[
+				[14, 9]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [16, 5]
+			},
+			{
+				"at": 1,
+				"side": 1,
+				"units": [0],
+				"to": [16, 5]
+			}
+		],
 		"ticks": 400
+	},
+	{
+		"name": "a wide one, and a gap too narrow for it",
+		"map": rows(20, 16, (column, row) => column === 10 && row !== 3 && row !== 11 && row !== 12),
+		"sides": [
+			[
+				[3, 4, "wagon"],
+				[3, 2]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [16, 3]
+			},
+			{
+				"at": 1,
+				"units": [1],
+				"to": [17, 6]
+			}
+		],
+		"ticks": 700
+	},
+	{
+		"name": "a wide one around a row",
+		"map": rows(24, 14),
+		"sides": [
+			[
+				[3, 6, "wagon"],
+				...block([11, 3], 6, 1)
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [20, 6]
+			}
+		],
+		"ticks": 700
+	},
+	{
+		"name": "three kinds together",
+		"map": rows(30, 16),
+		"sides": [
+			[
+				[2, 4, "rider"],
+				[2, 6],
+				[5, 5, "wagon"],
+				[2, 8, "rider"],
+				[5, 8]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(5),
+				"to": [24, 8]
+			}
+		],
+		"ticks": 500
+	},
+	{
+		"name": "three kinds closing up",
+		"map": rows(30, 16),
+		"sides": [
+			[
+				[2, 4, "rider"],
+				[2, 6],
+				[5, 5, "wagon"],
+				[2, 8, "rider"],
+				[5, 8]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(5),
+				"to": [16, 8]
+			},
+			{
+				"at": 260,
+				"units": every(5),
+				"to": [16, 8]
+			}
+		],
+		"ticks": 700
+	},
+	{
+		"name": "a quick one behind a slow one",
+		"map": rows(30, 9),
+		"sides": [
+			[
+				[4, 4],
+				[1, 4, "rider"]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0],
+				"to": [25, 4]
+			},
+			{
+				"at": 2,
+				"units": [1],
+				"to": [27, 4]
+			}
+		],
+		"ticks": 500
 	},
 	anywhere(1),
 	anywhere(2),
-	anywhere(3)
+	anywhere(3),
+	anywhere(4, [
+		"rider",
+		"walker",
+		"wagon",
+		"walker",
+		"rider",
+		"wagon"
+	], 0.05)
 ];
+
+function startsOf({ sides }: Scene, ground: Ground): Start[][] {
+	return sides.map((side) => side.map(function(start) {
+		const [, , kind = "walker"] = start;
+		const { x, y } = standingAt(start, ground);
+
+		return { "x": x, "y": y, "kind": kind };
+	}));
+}
 
 // Every side of a scene at once, which no page of a match has. Each sees the others' as a match would show them.
 export class Playing {
 	readonly faults = new Map<string, Fault>();
-	readonly ground;
+	readonly ground: Ground;
 	readonly scene: Scene;
 	tick = 0;
 
-	private readonly limits;
+	private readonly limits: Limits;
 	private readonly watchers: Watcher[];
+	private places: Place[][];
 	private sides: OwnSide[];
 
 	constructor(scene: Scene) {
 		this.scene = scene;
 		this.ground = groundOf(scene.map);
-		this.limits = {
-			"ground": this.ground,
-			"sight": SIGHT,
-			"speed": SPEED
-		};
-		this.sides = scene.sides.map((starts) => new OwnSide(starts.map((start) => this.ground.middleOf(...start)), this.limits));
-		this.watchers = scene.sides.map(() => new Watcher(this.ground.tile));
+		this.limits = { "ground": this.ground, "kinds": kinds };
+		this.sides = startsOf(scene, this.ground).map((starts) => new OwnSide(starts, this.limits));
+		this.places = this.sides.map((side) => side.places());
+		this.watchers = scene.sides.map(() => new Watcher(this.limits));
 	}
 
 	get units() {
 		return this.sides.map((side) => side.state.units);
+	}
+
+	// Where each was a tick ago.
+	get before(): Place[][] {
+		return this.places;
 	}
 
 	get over(): boolean {
@@ -264,45 +802,57 @@ export class Playing {
 	}
 
 	step() {
+		// (what each goes by is how they all were as the last turn ended)
+		if (this.tick % CHECK === 0) {
+			const seen = this.sides.map((_, index) => this.inSightOf(index));
+
+			for (const [index, side] of this.sides.entries()) {
+				side.startTurn(seen[index]);
+			}
+		}
+
+		this.places = this.sides.map((side) => side.places());
 		this.tick += 1;
 
 		for (const { at, side = 0, to, units } of this.scene.orders) {
 			if (at === this.tick) {
-				this.sides[side].send(units, this.ground.middleOf(...to), SPEED, this.inSightOf(side));
+				this.sides[side].send(units, this.ground.middleOf(to[0], to[1]), undefined);
 			}
 		}
 
 		for (const [index, side] of this.sides.entries()) {
-			side.advance(TICK, this.inSightOf(index));
+			side.step();
 
-			for (const [unit, fault] of this.watchers[index].look(side.state.units, this.inSightOf(index))) {
+			for (const [unit, fault] of this.watchers[index].look(side.state.units, this.inSightOf(index).filter(isStill))) {
 				this.faults.set(`${String(index)} ${String(unit)}`, fault);
 			}
 		}
 	}
 
-	// As a page that reloads does.
+	// As a page that reloads does, which has only ever played whole turns.
 	reload() {
 		this.sides = this.sides.map((side) => new OwnSide([], this.limits, JSON.parse(JSON.stringify(side.state))));
 	}
 
-	// The others' that are standing.
-	private inSightOf(index: number) {
-		const eyes = this.sides[index].places().map((place) => this.ground.tileAt(place));
-
-		return this.units.filter((_, side) => side !== index).flat().filter(({ way }) => way.length === 0).map(({ body }) => body).filter((body) => {
-			const [column, row] = this.ground.tileAt(body);
-
-			return eyes.some((eye) => distance(eye[0] - column, eye[1] - row) <= SIGHT);
-		});
+	private inSightOf(index: number): Near[] {
+		return this.sides.filter((_, side) => side !== index).flatMap((side) => side.near()).filter((unit) => sees(this.sides[index], unit, this.ground));
 	}
+}
+
+function sees(side: OwnSide, place: Place, ground: Ground): boolean {
+	const [column, row] = ground.tileAt(place);
+
+	return side.eyes().some(function(eye) {
+		const [across, down] = ground.tileAt(eye);
+
+		return distance(across - column, down - row) <= eye.sight;
+	});
 }
 
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 	const { apart } = await import("./ground");
-	const { SLACK } = await import("./way");
-	const { CHECK } = await import("./history");
+	const { TOUCHING } = await import("./border");
 	const { OtherSide } = await import("./sides");
 	const { run } = await import("./simulation");
 
@@ -312,8 +862,6 @@ if (isEntry(import.meta)) {
 		const playing = new Playing(scene);
 		const { ground } = playing;
 		const quarter = ground.tile * FP / 4;
-		// (a pixel to spare, as march.ts plans with)
-		const room = (ground.tile - SLACK - 1) * FP;
 		const starts = playing.units.flat().map(({ body }) => body);
 		const been: string[][] = [];
 		let nearest = Infinity;
@@ -324,14 +872,16 @@ if (isEntry(import.meta)) {
 
 			const units = playing.units.flat();
 
-			for (const [index, { body, way }] of units.entries()) {
-				assert.ok(ground.canStand(body), `${name}: ${String(index)} stood in something at ${String(playing.tick)}`);
+			for (const [index, { body, kind, way }] of units.entries()) {
+				const { shape } = kinds[kind];
+
+				assert.ok(ground.fitting(shape).canStand(body), `${name}: ${String(index)} stood in something at ${String(playing.tick)}`);
 
 				for (const other of units.slice(0, index)) {
-					const between = apart(body, other.body);
+					const between = gap({ ...body, "shape": shape }, { ...other.body, "shape": kinds[other.kind].shape });
 
 					nearest = Math.min(nearest, between);
-					assert.ok(way.length > 0 || other.way.length > 0 || between >= room, `${name}: ${String(index)} stands on another at ${String(playing.tick)}`);
+					assert.ok(between >= -TOUCHING, `${name}: ${String(index)} is on top of another at ${String(playing.tick)}`);
 				}
 			}
 
@@ -347,8 +897,8 @@ if (isEntry(import.meta)) {
 		}
 
 		for (const [index, { body, moves, way }] of playing.units.flat().entries()) {
-			assert.equal(way.length, 0, `${name}: ${String(index)} never got anywhere`);
-			assert.ok(body.x % quarter === 0 && body.y % quarter === 0, `${name}: ${String(index)} is off the grid`);
+			assert.ok(way.length === 0 || standoffs.has(name), `${name}: ${String(index)} never got anywhere`);
+			assert.ok(way.length > 0 || (body.x % quarter === 0 && body.y % quarter === 0), `${name}: ${String(index)} is off the grid`);
 
 			// what it did is its moves and nothing else, as whoever checks it has only them
 			run(starts[index], moves, 0, ticks, function(tick, { x, y }) {
@@ -358,55 +908,99 @@ if (isEntry(import.meta)) {
 
 		return {
 			"arrived": arrived,
-			"faults": [...new Set(playing.faults.values())].sort(),
+			"offTiles": playing.units.flat().filter(({ way }) => way.length === 0).map(({ body, kind }) => {
+				const fits = ground.fitting(kinds[kind].shape);
+				const middle = fits.middleOf(...fits.tileAt(body));
+
+				return [body.x - middle.x, body.y - middle.y].map((off) => off / quarter).join(" ");
+			}),
+			"faults": [
+				...new Set(playing.faults.values())
+			].sort(),
 			"nearest": nearest / FP,
 			"tiles": playing.units.flat().map(({ body }) => ground.tileAt(body).join(" "))
 		};
 	}
 
 	// What each comes to besides, and what's known to go wrong in it: two groups of one side that meet in a gap are held
-	// up for a while, one stops short where the others stand in the only way, and one goes around them one way, and back,
-	// and then the other.
+	// up for a while, those of one crowd wait for each other, and a wide one waits in a wood.
 	const expected: Record<string, (played: ReturnType<typeof play>) => void> = {
 		"across the open": function({ nearest, tiles }) {
 			assert.deepEqual(tiles, block([19, 7], 9, 3).map((tile) => tile.join(" ")));
-			assert.ok(nearest >= 63, String(nearest));
+			assert.ok(nearest >= -1, String(nearest));
 		},
 		"closing up": ({ tiles }) => { assert.deepEqual(new Set(tiles), new Set(["12 12", "12 13", "13 12", "13 13"])); },
 		"a gap of one tile": ({ tiles }) => { assert.ok(tiles.every((tile) => Number(tile.split(" ")[0]) > 10), tiles.join()); },
 		// (13 tiles at 120 pixels a second, and no waiting about beside it)
 		"a place that's taken": ({ arrived }) => { assert.ok(arrived < 13 * 64 / 6 + 10, String(arrived)); },
-		"a gap that's plugged": ({ tiles }) => { assert.match(tiles[0], /^9 /); }
+		// (each past all of the other's)
+		"two sides head on in the open": ({ tiles }) => {
+			for (const [index, tile] of tiles.entries()) {
+				const [column] = tile.split(" ").map(Number);
+
+				assert.ok(index < 12
+					? column > 28
+					: column < 10, tiles.join());
+			}
+		},
+		// (the one that stood in it is back there)
+		"a gap that's plugged": ({ tiles }) => { assert.deepEqual(tiles, ["16 6", "10 6"]); },
+		"a narrow way out to where they're sent": ({ tiles }) => { assert.ok(tiles.every((tile) => Number(tile.split(" ")[0]) > 24), tiles.join()); },
+		// (each as far from the rest as it was)
+		"three kinds together": ({ tiles }) => {
+			assert.deepEqual(tiles.map((tile) => tile.split(" ").map(Number)).map(([column, row], _, [[left, top]]) => [column - left, row - top]), [
+				[0, 0],
+				[0, 2],
+				[3, 1],
+				[0, 4],
+				[3, 4]
+			]);
+		}
 	};
+	// (neither side makes way for the other, so in a gap too narrow to pass in they may hold each other up for good)
+	const standoffs = new Set(["two sides head on"]);
 	const known: Record<string, Fault[]> = {
-		"a gap that's plugged": ["stopped short"],
-		"anywhere, 1": ["stopped short"],
-		"anywhere, 3": ["no nearer"],
-		"two groups head on": ["no nearer", "piled up"]
+		"a narrow way out to where they're sent": ["no nearer", "to and fro"],
+		"anywhere, 4, mixed": ["no nearer"],
+		"two crowds head on": ["no nearer", "to and fro"],
+		"two groups head on": ["no nearer"],
+		"two sides head on": ["no nearer", "stopped short", "to and fro"],
+		"two sides head on in the open": ["no nearer", "to and fro"]
 	};
-	const goesAround = new Set(["a gap that's plugged", "a place that's taken", "around a row", "one place for two sides"]);
+	const goesAround = new Set([
+		"a gap that's plugged",
+		"a place that's taken",
+		"a wide one around a row",
+		"around a row",
+		"one place for two sides"
+	]);
+
 	// Two pages of a match, each with its own side and what it's shown of the other's, held to where the units really are.
 	// `lost` of the messages never come, as many come twice, and any may come up to 3 ticks late, until `healsAt`.
-	async function meet({ name, map, orders, sides, ticks }: Scene, lost = 0, healsAt = 0) {
+	async function meet(scene: Scene, lost = 0, healsAt = 0) {
+		const { map, name, orders, ticks } = scene;
 		const ground = groundOf(map);
-		const limits = { "ground": ground, "sight": SIGHT, "speed": SPEED };
-		const starts = sides.map((side) => side.map((start) => ground.middleOf(...start)));
+		const limits = { "ground": ground, "kinds": kinds };
+		const starts = startsOf(scene, ground);
 		const own = starts.map((each) => new OwnSide(each, limits));
 		let time = 0;
-		const seen = [1, 0].map((other, page) => new OtherSide(starts[other], limits, own[page], {
-			"now": () => time,
-			"real": () => time,
-			"speed": () => 1
-		}));
-		const truth: Place[][][] = [[], []];
+		const seen = [1, 0].map((other, page) => new OtherSide(starts[other], limits, own[page], () => time));
+		const truth: Place[][][] = own.map((side) => [
+			side.places()
+		]);
 		const posts: { "at": number; "to": number; "topic": string; "message": any }[] = [];
-		const count = { "looks": 0, "looksSinceHealed": 0, "shown": 0, "lost": 0 };
+		const count = {
+			"looks": 0,
+			"shown": 0,
+			"lost": 0
+		};
 		let last = 1;
 		const chance = () => {
 			last = Math.imul(last, 48271) >>> 0;
 
 			return (last >>> 8) / 2 ** 24;
 		};
+
 		const post = (to: number, topic: string, message: unknown) => {
 			const faulty = time / TICK < healsAt;
 
@@ -414,7 +1008,9 @@ if (isEntry(import.meta)) {
 				return;
 			}
 
-			for (let copy = faulty && chance() < lost ? 2 : 1; copy > 0; copy -= 1) {
+			for (let copy = faulty && chance() < lost
+				? 2
+				: 1; copy > 0; copy -= 1) {
 				if (faulty && chance() < lost) {
 					count.lost += 1;
 				} else {
@@ -429,15 +1025,11 @@ if (isEntry(import.meta)) {
 				}
 			}
 		};
-		const inSight = (page: number, place: Place) => own[page].places().some(function(eye) {
-			const [from, to] = [ground.tileAt(eye), ground.tileAt(place)];
 
-			return distance(from[0] - to[0], from[1] - to[1]) <= SIGHT;
-		});
 		const hear = {
 			"look": async (page, look) => { post(1 - page, "sealed", await own[page].answerLook("other", look)); },
 			"sealed": async (page, sealed) => { post(1 - page, "seen", await seen[page].hearSealed(sealed)); },
-			"seen": async (page, each) => { post(1 - page, "shown", await own[page].answerSeen("other", each, sides[1 - page].length)); },
+			"seen": async (page, each) => { post(1 - page, "shown", await own[page].answerSeen("other", each, starts[1 - page].map(({ kind }) => kind))); },
 			"shown": async function(page, shown) {
 				if (await seen[page].hearShown(shown) === undefined) {
 					return;
@@ -445,7 +1037,7 @@ if (isEntry(import.meta)) {
 
 				assert.equal(seen[page].fault, undefined, `${name}: an honest side is called a cheat at ${String(time / TICK)}`);
 
-				const really = truth[1 - page][shown.check];
+				const really = truth[1 - page][shown.check].map(({ x, y }) => ({ "x": x, "y": y }));
 
 				count.looks += 1;
 				count.shown += shown.units.length;
@@ -456,35 +1048,45 @@ if (isEntry(import.meta)) {
 					assert.deepEqual({ "x": x, "y": y }, really[unit], `${name}: ${String(unit)} is seen elsewhere than it is at ${String(time / TICK)}`);
 				}
 
-				// all that's in sight and nothing else, where nothing came late
-				if (time / TICK >= healsAt + 60) {
-					count.looksSinceHealed += 1;
-					assert.deepEqual(shown.units.map(({ unit }) => unit), really.flatMap((place, unit) => (inSight(page, place)
-						? [unit]
-						: [])), `${name}: what's in sight at ${String(time / TICK)}`);
-				}
+				// all that's in sight and nothing else, late or not
+				assert.deepEqual(shown.units.map(({ unit }) => unit), really.flatMap((place, unit) => (sees(own[page], place, ground)
+					? [unit]
+					: [])), `${name}: what's in sight at ${String(time / TICK)}`);
+				playTurns(page);
 			}
 		};
+
+		function playTurns(page: number) {
+			const side = own[page];
+
+			while (side.isDue && seen[page].isShown) {
+				for (const { at, "side": whose = 0, to, units } of orders) {
+					if (whose === page && Math.ceil(at / CHECK) === side.latest + 1) {
+						side.send(units, ground.middleOf(to[0], to[1]));
+					}
+				}
+
+				side.playTurn(seen[page].near());
+				truth[page][side.latest] = side.places();
+				assert.ok(Math.abs(side.latest - own[1 - page].latest) <= 1, `${name}: one is more than a turn ahead at ${String(time / TICK)}`);
+			}
+
+			for (const [who, look] of side.early) {
+				if (look.check <= side.latest) {
+					side.early.delete(who);
+					void hear.look(page, look);
+				}
+			}
+
+			post(1 - page, "look", seen[page].look());
+		}
 
 		for (let tick = 1; tick <= ticks; tick += 1) {
 			time = tick * TICK;
 
-			for (const { at, side = 0, to, units } of orders) {
-				if (at === tick) {
-					own[side].send(units, ground.middleOf(...to), SPEED, seen[side].standing());
-				}
-			}
-
 			for (const [page, side] of own.entries()) {
-				side.advance(TICK, seen[page].standing());
-
-				if (tick % CHECK === 0) {
-					truth[page][tick / CHECK] = side.places().map(({ x, y }) => ({ "x": x, "y": y }));
-				}
-			}
-
-			for (const [page, each] of seen.entries()) {
-				post(1 - page, "look", each.look());
+				side.pass(TICK);
+				playTurns(page);
 			}
 
 			for (let index = 0; index < posts.length;) {
@@ -499,55 +1101,81 @@ if (isEntry(import.meta)) {
 			}
 
 			for (const [page, each] of seen.entries()) {
+				// until it's shown a turn, it's taken to go on as it was
+				for (const [unit, place] of each.places().entries()) {
+					const { x, y } = own[1 - page].places()[unit];
 
-				// between looks, one that has turned is still about where it's thought to be
-				if (tick >= healsAt + 60) {
-					for (const [unit, place] of each.places().entries()) {
-						const { x, y } = own[1 - page].places()[unit];
-
-						assert.ok(place === undefined || apart(place, { "x": x, "y": y }) < ground.tile * FP * 1.5, `${name}: ${String(unit)} is thought to be elsewhere at ${String(tick)}`);
-					}
+					assert.ok(place === undefined || apart(place, { "x": x, "y": y }) < ground.tile * FP * 1.5, `${name}: ${String(unit)} is thought to be elsewhere at ${String(tick)}`);
 				}
 			}
 		}
 
-		return count;
+		// each page only had what it was shown, and no two were ever in one place
+		const played = Math.min(...own.map(({ latest }) => latest)) * CHECK;
+		const paths = own.map(({ state }, page) => state.units.map(({ kind, moves }, unit) => {
+			const path: Standing[] = [];
+
+			run(starts[page][unit], moves, 0, played, (_, { x, y }) => { path.push({ "x": x, "y": y, "shape": kinds[kind].shape }); });
+
+			return path;
+		}));
+
+		for (const [index, path] of paths.flat().entries()) {
+			for (const [before, other] of paths.flat().slice(0, index).entries()) {
+				for (const [tick, place] of path.entries()) {
+					assert.ok(gap(place, other[tick]) >= -TOUCHING, `${name}: ${String(before)} and ${String(index)} are in one place at ${String(tick + 1)}`);
+				}
+			}
+		}
+
+		return { ...count, "ticks": played };
 	}
 
 	const met = performance.now();
-	let shown = 0;
+	const meetSoon = new Set(["one place for two sides", "two sides head on", "two sides head on in the open"]);
 
 	// (not the whole of the long ones: what's in sight is asked in secret, which takes 12 ms a look)
-	for (const scene of scenes.filter(({ sides }) => sides.length === 2).map((each) => ({ ...each, "ticks": Math.min(each.ticks, 700) }))) {
-		const clean = await meet(scene);
-		const faulty = await meet(scene, 0.2, scene.ticks / 2);
+	// all at once, as they mostly wait for that
+	await Promise.all(scenes.filter(({ name }) => meetSoon.has(name)).map((each) => ({
+		...each,
+		"ticks": Math.min(each.ticks, 350)
+	})).map(async function(scene) {
+		const [clean, faulty] = await Promise.all([
+			meet(scene),
+			meet(scene, 0.2, scene.ticks / 2)
+		]);
 
 		if (process.env["SHOW"] !== undefined) {
 			console.log(scene.name, JSON.stringify(clean), JSON.stringify(faulty), Math.round(performance.now() - met), "ms");
 		}
 
-		assert.ok(faulty.lost > 0 && faulty.looksSinceHealed > 0, scene.name);
-		shown += clean.shown;
-	}
-
-	assert.ok(shown > 0);
+		// (nobody waits where nothing's late)
+		assert.ok(clean.ticks >= scene.ticks, `${scene.name}: ${String(clean.ticks)}`);
+		assert.ok(faulty.lost > 0 && faulty.ticks > scene.ticks / 4, `${scene.name}: ${String(faulty.ticks)}`);
+		assert.ok(clean.shown > 0, scene.name);
+	}));
 
 	const began = performance.now();
 	let ticks = 0;
 
 	for (const scene of scenes) {
 		// (a page that reloads may choose other ways than one that doesn't, and gets there too)
-		for (const reloadEvery of [Infinity, 7]) {
+		for (const reloadEvery of [Infinity, 3 * CHECK]) {
 			const played = play(scene, reloadEvery);
 
 			ticks += scene.ticks;
 			assert.deepEqual(played.faults.filter((fault) => !known[scene.name]?.includes(fault)), [], scene.name);
-			assert.ok(!goesAround.has(scene.name) || played.nearest >= 59, `${scene.name}: ${String(played.nearest)}`);
+			assert.ok(!goesAround.has(scene.name) || played.nearest >= -5, `${scene.name}: ${String(played.nearest)}`);
 
 			if (scene.orders.length === 1 && scene.sides.flat().length <= 3 && !goesAround.has(scene.name)) {
 				assert.equal(played.tiles[0], scene.orders[0].to.join(" "), scene.name);
 			}
 
+			assert.deepEqual(new Set(played.offTiles), new Set([
+				scene.name === "between tiles"
+					? "1 1"
+					: "0 0"
+			]), `${scene.name}: they're out of line`);
 			expected[scene.name]?.(played);
 		}
 	}

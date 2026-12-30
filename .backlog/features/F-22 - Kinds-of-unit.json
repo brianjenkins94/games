@@ -1,8 +1,14 @@
 {
   "title": "Kinds of unit",
-  "why": "What a unit is comes from a table: how fast it goes, how far it sees, how big it is (its shape, F-24), how long it takes to make and what makes it, so a rule says `footman` and not 120. Now every unit goes at one speed and sees 4 tiles, by two numbers in rules.ts. In pre-cut's table (games/war2/src/data there) a sea or air unit was two tiles wide and a building's sight and size were in it too, though everyone went at one speed and the rest was waiting for its pathing to be done. A unit is held to its kind's speed and sight by whoever checks it, so its kind is told with it (F-3).",
-  "parent": "F-4",
-  "needs": [
-    "F-9"
+  "why": "What a unit is comes from a table in the game's rules: how fast it goes, how far it sees and its shape, so a rule says `footman` and not 120. war2's are a footman, an archer that sees 6 tiles to the others' 4 and 5, and a knight that goes 160 pixels a second to their 120, the numbers written here (F-4). A unit's kind is a property of its tile (`kind`), as Tiled has it, so a level says it by which tile it puts there. A shape is any box with its corners cut off, as in pre-cut war2 (shape.ts): half its width, half its height and how far its corners reach, and two touch by their sums. Cut all the way it's a diamond, which every land unit was there, and cut less an octagon, which was only its buildings'. war2's three are diamonds a tile wide. The match takes wider ones too: ground.ts and way.ts find the way for each shape, so a wide one goes around a gap it doesn't fit, and the scenes (F-28) have a wagon, an octagon two tiles wide, to prove it. One that moves is square and in half tiles, or there are places side by side that are clear with no clear way between them, and ground.ts refuses it. A unit is held to its kind's speed and sight by whoever checks it: a footman going as fast as a knight is caught (game.ts's test). Pre-cut's table (games/war2/src/data there) had the rest of Warcraft 2's units, with sea and air ones two tiles wide, all going at one speed. Each comes when something needs it: how long one takes to make and what makes it with F-12, and ships and flyers with F-17.",
+  "parent": "F-3",
+  "owns": [
+    "util/match/shape.ts"
+  ],
+  "questions": [
+    {
+      "id": "wide",
+      "text": "Wide units get stuck more in thick woods. Over 24 woods with trees on 15% of their tiles, units were found stuck 52 times in 4,176 orders where two in each six were two tiles wide, and twice in 4,202 where none were. All got there in the end. war2 has no wide land unit, so it's due when one is wanted."
+    }
   ]
 }

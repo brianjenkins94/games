@@ -23,7 +23,7 @@ export function control(played: Played) {
 	});
 }
 
-export function showControls({ paused, speed: at }: Pick<Played, "paused" | "speed">, canSet: boolean) {
+export function showControls({ paused, "speed": at }: Pick<Played, "paused" | "speed">, canSet: boolean) {
 	speed.value = String(at);
 	pause.textContent = paused
 		? "Go on"
