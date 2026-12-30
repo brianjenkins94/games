@@ -1,0 +1,13 @@
+{
+  "title": "What units go by, drawn",
+  "why": "Why a unit goes the way it does, or won't go somewhere, can be seen. The key left of 1, tilde on an American keyboard, draws it over the field, and takes it off again. It has the tiles, and the quarter tiles that units rest on and look for their ways on up close (F-9), with everything by its own box: what blocks in red, buildings too, and each unit in sight in white. A unit's may touch what's red or another's, and never be over it (F-24), so what's seen is the rule itself. Red where a unit's middle can't be says the same, but half a unit out from what blocks, so it matches no box that's drawn. It's the ground as this player's side knows it, as that's what its units go by, so what it hasn't seen is open here too, and nothing it hasn't found is given away (F-15). Pre-cut had none.",
+  "parent": "F-4",
+  "owns": [
+    "games/war2/pathing.ts"
+  ],
+  "needs": [
+    "F-9",
+    "F-24"
+  ],
+  "untested": "What it draws comes from ground.ts and the units' shapes, which have their tests. What's left is lines on a picture, where a mistake is seen by whoever turns it on, and changes nothing in a match."
+}

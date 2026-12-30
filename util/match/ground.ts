@@ -8,8 +8,8 @@ import { distance, FP } from "./simulation";
 
 // How far into what blocks one may be, in pixels, as every step is rounded: less for a way as it's found than for one
 // that's checked.
-export const FOUND = 1;
-const CHECKED = 2;
+export const FOUND = 0.5;
+const CHECKED = 1;
 
 // How far apart two places are, across and down together.
 export function apart(one: Place, other: Place): number {
@@ -17,7 +17,7 @@ export function apart(one: Place, other: Place): number {
 }
 
 // A quarter of a tile in from its ground on every side, with its corners cut as much, so units go close around it.
-export const shapeOfBuilding = (size: number, tile = 64): Shape => octagon((size - 0.5) * tile, (size - 0.5) * tile, tile / 4);
+export const shapeOfBuilding = (size: number, tile = 32): Shape => octagon((size - 0.5) * tile, (size - 0.5) * tile, tile / 4);
 
 // The ground of a building with its middle there.
 export function tilesUnder({ tile }: Pick<Ground, "tile">, { x, y }: Place, size: number): [number, number][] {
@@ -149,7 +149,7 @@ export class Ground {
 	}
 
 	// Whether there's something there that isn't a building, or it's off the map.
-	private blocksAt(column: number, row: number): boolean {
+	blocksAt(column: number, row: number): boolean {
 		if (column < 0 || row < 0 || column >= this.across || row >= this.down) {
 			return true;
 		}
@@ -441,7 +441,7 @@ export class Ground {
 }
 
 // From rows of text, where # blocks.
-export function groundOf(rows: string[], tile = 64): Ground {
+export function groundOf(rows: string[], tile = 32): Ground {
 	return new Ground({ "height": rows.length, "tilewidth": tile, "width": rows[0].length }, (column, row) => rows[row][column] === "#");
 }
 
@@ -463,12 +463,12 @@ if (isEntry(import.meta)) {
 	assert.equal(ground.canGo(from(2, 0), from(2, 3)), false);
 
 	// along the side of one, over the corner of its tile
-	assert.equal(ground.canStand({ "x": from(1, 2).x + 31.9 * FP, "y": from(1, 2).y - 31.9 * FP }), true);
+	assert.equal(ground.canStand({ "x": from(1, 2).x + 15.95 * FP, "y": from(1, 2).y - 15.95 * FP }), true);
 
 	// beside one, and at the edge of the map, only as near as they're wide
 	assert.equal(ground.canStand(from(1, 1)), true);
-	assert.equal(ground.canStand({ "x": from(1, 1).x + 8 * FP, "y": from(1, 1).y }), false);
-	assert.equal(ground.canStand({ "x": 20 * FP, "y": from(0, 3).y }), false);
+	assert.equal(ground.canStand({ "x": from(1, 1).x + 4 * FP, "y": from(1, 1).y }), false);
+	assert.equal(ground.canStand({ "x": 10 * FP, "y": from(0, 3).y }), false);
 
 	// one two tiles wide goes through a gap of two, and not one of one
 	const gaps = groundOf([
@@ -481,19 +481,19 @@ if (isEntry(import.meta)) {
 		"....#....",
 		"....#...."
 	]);
-	const wide = gaps.fitting(octagon(128, 128, 32));
+	const wide = gaps.fitting(octagon(64, 64, 16));
 
 	assert.equal(wide.canGo(wide.middleOf(2, 3), wide.middleOf(7, 3)), true);
 	assert.equal(wide.canStand({ "x": gaps.middleOf(4, 5).x, "y": gaps.middleOf(4, 5).y }), false);
 
 	// whatever its shape, all that can be stood on side by side can be gone between, or a way would go through something
 	for (const shape of [
+		octagon(16),
 		octagon(32),
+		octagon(48, 48, 16),
 		octagon(64),
-		octagon(96, 96, 32),
-		octagon(128),
-		octagon(128, 128, 32),
-		octagon(192, 192, 32)
+		octagon(64, 64, 16),
+		octagon(96, 96, 16)
 	]) {
 		const trees = groundOf(Array.from({ "length": 60 }, (_, row) => Array.from({ "length": 60 }, (__, column) => (Math.abs(Math.sin(column * 127.1 + row * 311.7) * 43758.5) % 1 > 0.85
 			? "#"
@@ -530,7 +530,7 @@ if (isEntry(import.meta)) {
 		assert.ok(steps > 20, String(steps));
 
 		// (and on the grid of quarter tiles, which a search up close goes by)
-		const at = (column: number, row: number) => ({ "x": column * 16 * FP, "y": row * 16 * FP });
+		const at = (column: number, row: number) => ({ "x": column * 8 * FP, "y": row * 8 * FP });
 
 		for (let row = 1; row < 120; row += 1) {
 			for (let column = 1; column < 120; column += 1) {

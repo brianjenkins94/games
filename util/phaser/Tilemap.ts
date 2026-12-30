@@ -164,7 +164,7 @@ export class Tilemap {
 		this.tileheight = tileHeight;
 	}
 
-	addTileset(name: string, imagePath: string, tileProperties: { "id": number }[] = [], columns = 1, rows = 1) {
+	addTileset(name: string, imagePath: string, tileProperties: { "id": number }[] = [], columns = 1, rows = 1, spacing = 0) {
 		const before = this.tilesets.at(-1);
 		const firstgid = before === undefined
 			? 1
@@ -178,11 +178,11 @@ export class Tilemap {
 			"columns": columns,
 			"firstgid": firstgid,
 			"image": imagePath,
-			"imageheight": this.tileheight * rows,
-			"imagewidth": this.tilewidth * columns,
+			"imageheight": (this.tileheight + spacing) * rows - spacing,
+			"imagewidth": (this.tilewidth + spacing) * columns - spacing,
 			"margin": 0,
 			"name": name,
-			"spacing": 0,
+			"spacing": spacing,
 			"tilecount": columns * rows,
 			"tileheight": this.tileheight,
 			"tilewidth": this.tilewidth,

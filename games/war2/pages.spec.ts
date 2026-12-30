@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
 // How far a unit goes in a second, in the game's pixels (rules.ts), and how long a page may take to play.
-const SPEED = 120;
+const SPEED = 60;
 const SOON = { "timeout": 60_000 };
 
 const says = (page: Page) => page.locator("#status");
@@ -36,7 +36,7 @@ async function look(page: Page, places: number[][] = []): Promise<{ "blues": [nu
 					resolve({
 						"blues": [across / count, down / count],
 						"light": around.map(function([x, y]) {
-							const part = copy.getImageData(x - 32, y - 32, 64, 64).data;
+							const part = copy.getImageData(x - 16, y - 16, 32, 32).data;
 
 							return part.reduce((sum, value, at) => (at % 4 === 1
 								? sum + value
@@ -53,7 +53,7 @@ const blues = async (page: Page) => (await look(page)).blues;
 
 async function drag(page: Page, from: number[], to = from, button: "left" | "right" = "left") {
 	const box = await page.locator("canvas").boundingBox();
-	const at = ([x, y]: number[]): [number, number] => [box.x + x * box.width / 1280, box.y + y * box.height / 704];
+	const at = ([x, y]: number[]): [number, number] => [box.x + x, box.y + y];
 
 	await page.mouse.move(...at(from));
 	await page.waitForTimeout(60);
@@ -114,7 +114,7 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 
 	// a player's drag and tap send units, which go a quarter as fast, and then eight times
 	const start = await blues(blue);
-	const to = [start[0] + 480, start[1]];
+	const to = [start[0] + 240, start[1]];
 
 	await drag(blue, [30, 30], [1240, 670]);
 	await send(blue, to);
@@ -136,10 +136,10 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 
 	began = performance.now();
 	await speedOf(blue).selectOption("8");
-	// (a group rests in line with the tiles, so half of one off, 32 pixels, at most)
-	await expect.poll(async () => Math.abs((await blues(blue))[0] - to[0]), SOON).toBeLessThan(36);
+	// (a group rests in line with the tiles, so half of one off, 16 pixels, at most)
+	await expect.poll(async () => Math.abs((await blues(blue))[0] - to[0]), SOON).toBeLessThan(18);
 	// (sooner than at a quarter: a page in the editor is busy, and game.ts holds the speed itself)
-	expect(performance.now() - began).toBeLessThan(1000 * (left - 36) / (SPEED / 4));
+	expect(performance.now() - began).toBeLessThan(1000 * (left - 18) / (SPEED / 4));
 
 	// paused, they move by the step
 	await blue.locator("#pause").click();
@@ -160,8 +160,8 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 
 	const stepped = paused[0] - (await blues(blue))[0];
 
-	expect(stepped).toBeGreaterThan(40);
-	expect(stepped).toBeLessThan(92);
+	expect(stepped).toBeGreaterThan(20);
+	expect(stepped).toBeLessThan(46);
 
 	// a reload comes back to its seat, and to the match as it was
 	await blue.reload();
@@ -200,8 +200,8 @@ test("the right button sends units, with shift there next, and S stops them", as
 	const start = await settled(page);
 	// (up, as the bottom edge is near, and moves the view)
 	const [across, above] = [
-		[start[0] + 320, start[1]],
-		[start[0] + 320, start[1] - 192]
+		[start[0] + 160, start[1]],
+		[start[0] + 160, start[1] - 96]
 	];
 	const near = async (to: number[]) => {
 		const [x, y] = await blues(page);
@@ -216,27 +216,27 @@ test("the right button sends units, with shift there next, and S stops them", as
 	await send(page, start);
 	await page.keyboard.up("Shift");
 
-	// there, and there, and back, at 6 pixels a tick (who's there first goes on first, so they're never all there)
+	// there, and there, and back, at 3 pixels a tick (who's there first goes on first, so they're never all there)
 	for (const [to, ticks] of [
 		[across, 54],
 		[above, 32],
 		[start, 70]
 	] as const) {
 		await step(page, ticks);
-		await expect.poll(async () => near(to), SOON).toBeLessThan(110);
+		await expect.poll(async () => near(to), SOON).toBeLessThan(55);
 	}
 
-	// (20 ticks are 120 pixels of 320, and one that's stopped goes a tile on at most)
+	// (20 ticks are 60 pixels of 160, and one that's stopped goes a tile on at most)
 	await settled(page);
 	await send(page, across);
 	await step(page, 20);
-	await expect.poll(async () => near(start), SOON).toBeGreaterThan(80);
+	await expect.poll(async () => near(start), SOON).toBeGreaterThan(40);
 	await page.keyboard.press("s");
 	await step(page, 40);
 
 	const stopped = await settled(page);
 
-	expect(stopped[0] - start[0]).toBeLessThan(260);
+	expect(stopped[0] - start[0]).toBeLessThan(130);
 	await step(page, 40);
 	expect(await settled(page)).toEqual(stopped);
 
@@ -251,7 +251,7 @@ test("the right button sends units, with shift there next, and S stops them", as
 
 test("what's built and trained can be called off, by a key or a button", async ({ page }) => {
 	const choice = (says: RegExp | string) => page.locator("#choices").getByRole("button", { "name": says });
-	const site = [860, 340];
+	const site = [750, 346];
 
 	await page.goto(`./?room=${crypto.randomUUID()}`);
 	await expect(says(page)).toContainText("You're blue", SOON);
@@ -311,9 +311,9 @@ test("what's built and trained can be called off, by a key or a button", async (
 
 test("ground nobody has seen is black, and what was seen is dim", async ({ page }) => {
 	const [never, left, reached] = [
-		[60, 420],
-		[600, 560],
-		[1200, 300]
+		[350, 386],
+		[620, 456],
+		[920, 326]
 	];
 	const light = async () => (await look(page, [never, left, reached])).light;
 
@@ -331,7 +331,7 @@ test("ground nobody has seen is black, and what was seen is dim", async ({ page 
 	expect(seen).toBeGreaterThan(100);
 
 	await drag(page, [30, 30], [1240, 670]);
-	await send(page, [1100, 200]);
+	await send(page, [870, 276]);
 	// (a little of what's drawn there is flowers)
 	await expect.poll(async () => (await light())[2], SOON).toBeGreaterThan(seen * 0.8);
 	await expect.poll(async () => Math.abs((await light())[1] - seen / 2), SOON).toBeLessThan(5);

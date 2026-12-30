@@ -13,6 +13,22 @@ export function octagon(wide: number, high = wide, corner = wide / 2): Shape {
 	return { "w": wide * FP / 2, "h": high * FP / 2, "d": (wide / 2 + high / 2 - corner) * FP };
 }
 
+// Its corners around a place, all in pixels, to be drawn.
+export function outlineOf({ d, h, w }: Shape, { x, y }: Place): Place[] {
+	const [across, down] = [d - h, d - w];
+
+	return [
+		[across, -h],
+		[w, -down],
+		[w, down],
+		[across, h],
+		[-across, h],
+		[-w, down],
+		[-w, -down],
+		[-across, -h]
+	].map(([right, below]) => ({ "x": x + right / FP, "y": y + below / FP }));
+}
+
 export function sum(one: Shape, other: Shape): Shape {
 	return { "w": one.w + other.w, "h": one.h + other.h, "d": one.d + other.d };
 }

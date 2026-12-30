@@ -386,9 +386,9 @@ if (isEntry(import.meta)) {
 
 	const kinds = {
 		"walker": {
-			"speed": 120,
+			"speed": 60,
 			"sight": 4,
-			"shape": octagon(64),
+			"shape": octagon(32),
 			"time": 1
 		},
 		"barracks": {
@@ -401,10 +401,10 @@ if (isEntry(import.meta)) {
 		}
 	};
 	const limits = {
-		"ground": new Ground({ "height": 100, "tilewidth": 64, "width": 100 }, () => false),
+		"ground": new Ground({ "height": 100, "tilewidth": 32, "width": 100 }, () => false),
 		"kinds": kinds
 	};
-	const at = (column: number, row: number) => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP });
+	const at = (column: number, row: number) => ({ "x": (column + 0.5) * 32 * FP, "y": (row + 0.5) * 32 * FP });
 	const starts = {
 		"blue": [
 			{
@@ -492,7 +492,7 @@ if (isEntry(import.meta)) {
 		}
 	}
 
-	const inSight = (page: Player, team: string) => page.others.get(team).near().map(({ x, y }) => [x, y].map((each) => each / (64 * FP) - 0.5));
+	const inSight = (page: Player, team: string) => page.others.get(team).near().map(({ x, y }) => [x, y].map((each) => each / (32 * FP) - 0.5));
 	const places = (page: Player) => page.own.places().map(({ x, y }) => [x, y]);
 
 	refereed();

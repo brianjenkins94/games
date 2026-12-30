@@ -547,12 +547,12 @@ if (isEntry(import.meta)) {
 	const { FP } = await import("./simulation");
 
 	const limits: Limits = {
-		"ground": new Ground({ "height": 100, "tilewidth": 64, "width": 100 }, () => false),
+		"ground": new Ground({ "height": 100, "tilewidth": 32, "width": 100 }, () => false),
 		"kinds": {
 			"walker": {
-				"speed": 120,
+				"speed": 60,
 				"sight": 4,
-				"shape": octagon(64),
+				"shape": octagon(32),
 				"time": 1
 			},
 			"barracks": {
@@ -565,7 +565,7 @@ if (isEntry(import.meta)) {
 			}
 		}
 	};
-	const at = (column: number, row: number) => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP });
+	const at = (column: number, row: number) => ({ "x": (column + 0.5) * 32 * FP, "y": (row + 0.5) * 32 * FP });
 	const starts = {
 		"blue": [
 			{
@@ -700,7 +700,7 @@ if (isEntry(import.meta)) {
 		[1, at(5, 9).y]
 	]);
 	assert.deepEqual(placesIn(nonsense.last("blue", "seen").others["red"]), [
-		[0, at(7, 5).y - CHECK * 6 * FP]
+		[0, at(7, 5).y - CHECK * 3 * FP]
 	]);
 
 	// the next referee takes a side as its page has it if that's what everyone was told it was, and has it start over if not

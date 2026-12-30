@@ -1,5 +1,4 @@
 import { isEntry } from "@brianjenkins94/util/env";
-import Phaser from "phaser";
 import { progressOf } from "../../util/match";
 import { facing, TICK } from "../../util/match/simulation";
 import { level } from "./levels";
@@ -8,9 +7,6 @@ import { isBuilding, kinds } from "./rules";
 // What's here stands in for Warcraft 2's own, which are at the same paths where it's published (vite.config.ts).
 const unitsOf = (people: string, name: string) => new URL(`./assets/graphics/${people}/units/${name}.png`, import.meta.url).toString();
 const buildingsOf = (people: string, name: string) => new URL(`./assets/graphics/tilesets/${level.season}/${people}/buildings/${name}.png`, import.meta.url).toString();
-
-// (they're of tiles of 32 pixels)
-const TWICE = 2;
 
 // Which row of a sheet each tick of a walk is, five pictures a row: from away to toward, turning right.
 const AWAY_TO_TOWARD = 5;
@@ -130,13 +126,13 @@ export function paintLooks(scene) {
 			scene.textures.addSpriteSheet(name, paintedFor(team, scene.textures.get(sheet).getSourceImage()), {
 				"frameWidth": wide,
 				"frameHeight": wide
-			}).setFilter(Phaser.Textures.FilterMode.NEAREST);
+			});
 		}
 	}
 }
 
 // (as far as it goes before it's said to have turned, and further than any goes in a frame, in pixels)
-const [A_LITTLE, FAR] = [2, 128];
+const [A_LITTLE, FAR] = [1, 64];
 // How long after it last moved a unit still walks, in ms, as one that waits a moment for its turn does.
 const STILL_AFTER = 100;
 
@@ -200,7 +196,7 @@ export function showUnit(unit, now: number, by = 1) {
 
 	unit.setTexture(`${unit.name} ${kind}`, row * AWAY_TO_TOWARD + (isMirrored
 		? 8 - way
-		: way)).setFlipX(isMirrored).setScale(by * TWICE).setDepth(unit.y / LOWEST);
+		: way)).setFlipX(isMirrored).setScale(by).setDepth(unit.y / LOWEST);
 }
 
 // A site is cleared, then built on, and is half of what it'll be from halfway.
@@ -217,7 +213,7 @@ function showBuilding(building, team: string) {
 			: 0);
 	}
 
-	building.setScale(TWICE).setAlpha(1);
+	building.setAlpha(1);
 }
 
 export function showLooks(scene) {

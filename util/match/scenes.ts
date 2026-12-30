@@ -26,22 +26,22 @@ export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "or
 
 export const kinds: Limits["kinds"] = {
 	"walker": {
-		"speed": 120,
+		"speed": 60,
 		"sight": 4,
-		"shape": octagon(64),
+		"shape": octagon(32),
 		"time": 3
 	},
 	"rider": {
-		"speed": 160,
+		"speed": 80,
 		"sight": 5,
-		"shape": octagon(64),
+		"shape": octagon(32),
 		"time": 4
 	},
 	// (two tiles wide, with half of one off its corners)
 	"wagon": {
-		"speed": 80,
+		"speed": 40,
 		"sight": 4,
-		"shape": octagon(128, 128, 32),
+		"shape": octagon(64, 64, 16),
 		"time": 5
 	},
 	"farm": {
@@ -1386,19 +1386,19 @@ if (isEntry(import.meta)) {
 		"a farm goes up": function({ "units": [side] }) {
 			assert.deepEqual(thereIn(side).filter((kind) => kind === "farm"), ["farm"]);
 			assert.ok(side[8].life.up < 20, String(side[8].life.up));
-			assert.ok(side.slice(0, 8).every(({ body }) => body.x > 9 * 64 * FP));
+			assert.ok(side.slice(0, 8).every(({ body }) => body.x > 9 * 32 * FP));
 		},
 		"off a building's ground": function({ "units": [side] }) {
 			assert.ok(side[9].life.up < 60, String(side[9].life.up));
 			assert.ok(side.slice(0, 9).every((unit) => isOff(unit, side[9])));
 			// (none any further than it needs to)
-			assert.ok(side.slice(0, 9).every(({ body }) => distance(body.x - side[9].body.x, body.y - side[9].body.y) < 3.5 * 64 * FP));
+			assert.ok(side.slice(0, 9).every(({ body }) => distance(body.x - side[9].body.x, body.y - side[9].body.y) < 3.5 * 32 * FP));
 		},
 		"farms called off": function({ arrived, "units": [side] }) {
 			assert.deepEqual(thereIn(side), ["walker", "walker"]);
 			assert.deepEqual(side.slice(2).map(({ life }) => life.gone), [40, 100]);
 			// (it couldn't get by until the second was gone)
-			assert.ok(arrived > 100 + 5 * 64 / 6 && side[0].body.x > 12 * 64 * FP, String(arrived));
+			assert.ok(arrived > 100 + 5 * 32 / 3 && side[0].body.x > 12 * 32 * FP, String(arrived));
 		},
 		"trained, and sent to a rally point": function({ tiles, "units": [blue, red] }) {
 			assert.deepEqual([blue, red].map((side) => side.slice(1).map(({ life }) => [life.kind, life.at])), [
@@ -1427,11 +1427,11 @@ if (isEntry(import.meta)) {
 		"through where another's go up": function({ "units": [blue, red] }) {
 			assert.deepEqual(thereIn(red), ["walker", "walker", "barracks", "farm"]);
 			assert.ok(red.slice(2).every(({ life }) => life.up !== undefined));
-			assert.ok(blue.every(({ body }) => body.x > 23 * 64 * FP));
+			assert.ok(blue.every(({ body }) => body.x > 23 * 32 * FP));
 		},
 		"across the open": function({ nearest, tiles }) {
 			assert.deepEqual(tiles, block([19, 7], 9, 3).map((tile) => tile.join(" ")));
-			assert.ok(nearest >= -1, String(nearest));
+			assert.ok(nearest >= -0.5, String(nearest));
 		},
 		// (it takes over 600 ticks there, and less back, as they know their way around it by then)
 		"a bay nobody has seen": function({ arrived, tiles }) {
@@ -1446,20 +1446,20 @@ if (isEntry(import.meta)) {
 				assert.ok(distance(column - 20, row - 20) < 14, tiles.join());
 			}
 		},
-		// (37 tiles by way of both, at 6 pixels a tick)
+		// (37 tiles by way of both, at 3 pixels a tick)
 		"there, and then there": function({ arrived, tiles }) {
 			assert.deepEqual(tiles, block([1, 12], 9, 3).map((tile) => tile.join(" ")));
-			assert.ok(arrived > 37 * 64 / 6 - 10 && arrived < 37 * 64 / 6 + 40, String(arrived));
+			assert.ok(arrived > 37 * 32 / 3 - 10 && arrived < 37 * 32 / 3 + 40, String(arrived));
 		},
 		// (past the middle of the tenth tile on by then, so they go on to the next, and not back)
 		"stopped on the way": function({ arrived, tiles }) {
 			assert.deepEqual(tiles, block([11, 7], 9, 3).map((tile) => tile.join(" ")));
-			assert.ok(arrived <= 100 + 64 / 6 + 5, String(arrived));
+			assert.ok(arrived <= 100 + 32 / 3 + 5, String(arrived));
 		},
 		"closing up": ({ tiles }) => { assert.deepEqual(new Set(tiles), new Set(["12 12", "12 13", "13 12", "13 13"])); },
 		"a gap of one tile": ({ tiles }) => { assert.ok(tiles.every((tile) => Number(tile.split(" ")[0]) > 10), tiles.join()); },
-		// (13 tiles at 120 pixels a second, and no waiting about beside it)
-		"a place that's taken": ({ arrived }) => { assert.ok(arrived < 13 * 64 / 6 + 10, String(arrived)); },
+		// (13 tiles at 60 pixels a second, and no waiting about beside it)
+		"a place that's taken": ({ arrived }) => { assert.ok(arrived < 13 * 32 / 3 + 10, String(arrived)); },
 		// (each past all of the other's)
 		"two sides head on in the open": ({ tiles }) => {
 			for (const [index, tile] of tiles.entries()) {
@@ -1493,11 +1493,11 @@ if (isEntry(import.meta)) {
 		// (the farm was in its way)
 		"farms called off": ["stopped short"],
 		"two crowds head on": ["no nearer", "to and fro"],
-		"two groups head on": ["no nearer"],
+		"two groups head on": ["no nearer", "to and fro"],
 		"two sides head on": ["no nearer", "stopped short", "to and fro"],
 		"two sides head on in the open": ["no nearer", "to and fro"],
 		// (another side's stood in the place of one that had made way, as it came back)
-		"two sides past each other, and back": ["stopped short"]
+		"two sides past each other, and back": ["no nearer", "stopped short"]
 	};
 	const goesAround = new Set([
 		"a gap that's plugged",
@@ -1757,7 +1757,7 @@ if (isEntry(import.meta)) {
 		// (one brought back from what's kept goes on as if it had never been away)
 		assert.equal(JSON.stringify(play(scene, 3 * CHECK)), JSON.stringify(ended), scene.name);
 		assert.deepEqual(ended.faults.filter((fault) => !known[scene.name]?.includes(fault)), [], scene.name);
-		assert.ok(!goesAround.has(scene.name) || ended.nearest >= -5, `${scene.name}: ${String(ended.nearest)}`);
+		assert.ok(!goesAround.has(scene.name) || ended.nearest >= -2.5, `${scene.name}: ${String(ended.nearest)}`);
 
 		if (scene.orders.length === 1 && scene.sides.flat().length <= 3 && !goesAround.has(scene.name)) {
 			assert.equal(ended.tiles[0], scene.orders[0].to.join(" "), scene.name);

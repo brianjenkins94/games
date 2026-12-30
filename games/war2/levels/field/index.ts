@@ -1,7 +1,7 @@
 import type { Level } from "../index";
 import { BLOCKS, Tilemap } from "../../../../util/phaser/Tilemap";
 
-const tilemap = new Tilemap(1024, 1024, 64, 64);
+const tilemap = new Tilemap(1024, 1024, 32, 32);
 
 // Made and drawn here, so everyone has it.
 export const field: Level = {

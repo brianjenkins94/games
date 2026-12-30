@@ -138,7 +138,7 @@ if (isEntry(import.meta)) {
 	const { groundOf } = await import("./ground");
 	const { octagon } = await import("./shape");
 
-	const at = (column: number, row = 0): Place => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP });
+	const at = (column: number, row = 0): Place => ({ "x": (column + 0.5) * 32 * FP, "y": (row + 0.5) * 32 * FP });
 	const walker = (body: Place, to?: Place): Unit => ({
 		"life": {
 			"at": 0,
@@ -148,7 +148,7 @@ if (isEntry(import.meta)) {
 		},
 		"body": body,
 		"sent": to,
-		"speed": 120,
+		"speed": 60,
 		"way": to === undefined
 			? []
 			: [to]
@@ -160,9 +160,9 @@ if (isEntry(import.meta)) {
 			"ground": groundOf(["..........", ".........."]),
 			"kinds": {
 				"walker": {
-					"speed": 120,
+					"speed": 60,
 					"sight": 4,
-					"shape": octagon(64)
+					"shape": octagon(32)
 				}
 			}
 		});

@@ -1,4 +1,5 @@
 import type { Near } from "./border";
+import type { Ground } from "./ground";
 import type { Life, Limits, Start } from "./history";
 import type { Marched } from "./march";
 import type { Order } from "./orders";
@@ -92,6 +93,11 @@ export class OwnSide {
 			"works": this.works.state,
 			"explored": this.explored.state
 		};
+	}
+
+	// As far as this side knows.
+	get ground(): Ground {
+		return this.explored.ground;
 	}
 
 	// What's to be marked out as the next turn ends.
@@ -618,21 +624,21 @@ if (isEntry(import.meta)) {
 	const { octagon } = await import("./shape");
 
 	const limits = {
-		"ground": new Ground({ "height": 1000, "tilewidth": 64, "width": 1000 }, () => false),
+		"ground": new Ground({ "height": 1000, "tilewidth": 32, "width": 1000 }, () => false),
 		"kinds": {
 			"walker": {
-				"speed": 120,
+				"speed": 60,
 				"sight": 4,
-				"shape": octagon(64)
+				"shape": octagon(32)
 			}
 		}
 	};
 	const starts = [
-		{ "x": 5.5 * 64 * FP, "y": 5.5 * 64 * FP, "kind": "walker" }
+		{ "x": 5.5 * 32 * FP, "y": 5.5 * 32 * FP, "kind": "walker" }
 	];
 	const walked = new OwnSide(starts, limits);
 
-	walked.send([0], { "x": 25.5 * 64 * FP, "y": 5.5 * 64 * FP });
+	walked.send([0], { "x": 25.5 * 32 * FP, "y": 5.5 * 32 * FP });
 
 	for (let turn = 0; turn < 50; turn += 1) {
 		walked.playTurn();

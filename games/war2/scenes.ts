@@ -2,6 +2,7 @@ import type { Unit } from "../../util/match/units";
 import Phaser from "phaser";
 import { isThere } from "../../util/match/history";
 import { kinds, Playing, scenes } from "../../util/match/scenes";
+import { outlineOf } from "../../util/match/shape";
 import { FP, SPEEDS, TICK } from "../../util/match/simulation";
 import { createScene } from "../../util/phaser/scene";
 import { control, showControls } from "./controls";
@@ -139,22 +140,10 @@ function update(scene, time: number, delta: number) {
 				showUnit(thing.setData("faces", each.faces), scene.time.now, 2 * kinds[kind].shape.w / FP / wide);
 			}
 
-			const { d, h, w } = kinds[kind].shape;
-			const [across, down] = [d - h, d - w];
-
 			pen.lineStyle(playing.faults.has(`${String(side)} ${String(unit)}`)
 				? 5
 				: 2, 0xFFFFFF);
-			pen.strokePoints([
-				[across, -h],
-				[w, -down],
-				[w, down],
-				[across, h],
-				[-across, h],
-				[-w, down],
-				[-w, -down],
-				[-across, -h]
-			].map(([right, below]) => ({ "x": x + right / FP, "y": y + below / FP })), true);
+			pen.strokePoints(outlineOf(kinds[kind].shape, { "x": x, "y": y }), true);
 		}
 	}
 }
@@ -172,6 +161,7 @@ new Phaser.Game({
 	"parent": "game-container",
 	"physics": { "default": "arcade" },
 	"fps": { "smoothStep": false },
+	"pixelArt": true,
 	"scale": {
 		"mode": Phaser.Scale.FIT,
 		"autoCenter": Phaser.Scale.CENTER_BOTH

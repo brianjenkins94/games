@@ -30,6 +30,8 @@ What's in war2's `assets/` stands in for Warcraft 2's own pictures and maps, whi
 repository, and what's published loads those (F-19). `npm run assets` in `games/war2` copies them to this machine for its
 dev server, and `?map=field` plays the map that's drawn here.
 
+In war2, tilde shows the pathing grid and each unit's box (F-32).
+
 war2's set scenes are played to watch at `scenes.html`, from a quarter to 8 times the speed (F-28).
 
 A push to `main` that passes CI publishes each at `https://brianjenkins94.github.io/games/<name>/`. The editor takes the

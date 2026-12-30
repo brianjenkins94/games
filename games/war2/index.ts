@@ -50,10 +50,9 @@ new Phaser.Game({
 	"physics": { "default": "arcade" },
 	// (or a frame is counted as a 60th of a second at most while another window has the focus, however long it took)
 	"fps": { "smoothStep": false },
-	"scale": {
-		"mode": Phaser.Scale.FIT,
-		"autoCenter": Phaser.Scale.CENTER_BOTH
-	},
+	// (a pixel is one of the screen's, so a bigger window shows more of the field)
+	"pixelArt": true,
+	"scale": { "mode": Phaser.Scale.RESIZE },
 	"scene": createScene({
 		...game,
 		"create": function(scene) {

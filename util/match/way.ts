@@ -18,7 +18,7 @@ export const LOOKED_OVER = 8;
 
 // How far into each other two may be, in pixels, or the gap between two that stand corner to corner is a line
 // nothing lands on.
-export const SLACK = 4;
+export const SLACK = 2;
 // How many fields are kept, the last ones used.
 const KEPT = 16;
 // (and how many ways between two areas)
@@ -623,7 +623,7 @@ if (isEntry(import.meta)) {
 				"at": 0,
 				"x": x,
 				"y": y,
-				"speed": 120
+				"speed": 60
 			};
 
 			while (body.move !== undefined) {
@@ -683,10 +683,10 @@ if (isEntry(import.meta)) {
 	}
 
 	// not to a tile's middle, but to the quarter of one nearest where it's sent
-	const aside = { "x": walls.middleOf(16, 1).x + 9 * FP, "y": walls.middleOf(16, 1).y - 13 * FP };
-	const { x, y } = walk(walls, { "x": walls.middleOf(2, 4).x - 7 * FP, "y": walls.middleOf(2, 4).y }, aside);
+	const aside = { "x": walls.middleOf(16, 1).x + 4.5 * FP, "y": walls.middleOf(16, 1).y - 6.5 * FP };
+	const { x, y } = walk(walls, { "x": walls.middleOf(2, 4).x - 3.5 * FP, "y": walls.middleOf(2, 4).y }, aside);
 
-	assert.deepEqual({ "x": x, "y": y }, { "x": walls.middleOf(16, 1).x + 16 * FP, "y": walls.middleOf(16, 1).y - 16 * FP });
+	assert.deepEqual({ "x": x, "y": y }, { "x": walls.middleOf(16, 1).x + 8 * FP, "y": walls.middleOf(16, 1).y - 8 * FP });
 
 	// sent into something, or where there's no way in, it goes as near as it can
 	const shut = groundOf([
@@ -704,7 +704,7 @@ if (isEntry(import.meta)) {
 	// one two tiles wide goes around by the gap that's as wide as it is, not through the one that's nearer
 	const gaps = groundOf(Array.from({ "length": 16 }, (_, row) => (row === 3 || row === 11 || row === 12
 		? "................"
-		: "........#......."))).fitting(octagon(128, 128, 32));
+		: "........#......."))).fitting(octagon(64, 64, 16));
 	const [near, over] = [
 		gaps.middleOf(3, 3),
 		gaps.middleOf(13, 3)
@@ -723,19 +723,19 @@ if (isEntry(import.meta)) {
 	both.find(room.middleOf(37, 20), room.middleOf(21, 2), [
 		{
 			...room.middleOf(29, 11),
-			"shape": octagon(64)
+			"shape": octagon(32)
 		}
 	]);
 	assert.deepEqual(both.find(room.middleOf(2, 20), room.middleOf(19, 2), [
 		{
 			...room.middleOf(10, 11),
-			"shape": octagon(64)
+			"shape": octagon(32)
 		}
 	]).at(-1), room.middleOf(19, 2));
 
 	// across a map too big to look all over, round a wall 900 tiles long, by about the shortest way
 	let looked = 0;
-	const big = new Ground({ "height": 4096, "tilewidth": 64, "width": 4096 }, function(column, row) {
+	const big = new Ground({ "height": 4096, "tilewidth": 32, "width": 4096 }, function(column, row) {
 		looked += 1;
 
 		return column === 2048 && row > 1500 && row < 2400;

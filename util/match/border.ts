@@ -5,8 +5,8 @@ import { CHECK } from "./history";
 import { sum } from "./shape";
 import { FP, run, TICK } from "./simulation";
 
-// How far two may be into each other: 4 pixels planned for, and one as each step is rounded.
-export const TOUCHING = 5 * FP;
+// How far two may be into each other: 2 pixels planned for, and half of one as each step is rounded.
+export const TOUCHING = 2.5 * FP;
 
 // One as it is when a turn begins, and how fast its kind goes. A building was marked out at a tick, and is so many tiles
 // across.
@@ -146,16 +146,16 @@ if (isEntry(import.meta)) {
 
 	const about = (far: number) => Math.round((chance() - 0.5) * 2 * far * FP);
 	const shapes = [
-		octagon(64),
-		octagon(128, 128, 32),
-		octagon(64, 64, 0)
+		octagon(32),
+		octagon(64, 64, 16),
+		octagon(32, 32, 0)
 	];
 	const anyone = (): Near => {
 		const [x, y] = [
-			about(120),
-			about(120)
+			about(60),
+			about(60)
 		];
-		const speed = [80, 120, 160][Math.floor(chance() * 3)];
+		const speed = [40, 60, 80][Math.floor(chance() * 3)];
 
 		return {
 			"x": x,
@@ -166,8 +166,8 @@ if (isEntry(import.meta)) {
 				? undefined
 				: {
 						"at": 0,
-						"x": x + about(100),
-						"y": y + about(100),
+						"x": x + about(50),
+						"y": y + about(50),
 						"speed": speed
 					}
 		};

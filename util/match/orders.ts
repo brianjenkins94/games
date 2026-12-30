@@ -57,13 +57,13 @@ if (isEntry(import.meta)) {
 	const { octagon } = await import("./shape");
 
 	const limits: Limits = {
-		"ground": new Ground({ "height": 10, "tilewidth": 64, "width": 10 }, () => false),
+		"ground": new Ground({ "height": 10, "tilewidth": 32, "width": 10 }, () => false),
 		"kinds": {
-			"walker": { "speed": 120, "sight": 4, "shape": octagon(64) },
+			"walker": { "speed": 60, "sight": 4, "shape": octagon(32) },
 			"farm": { "speed": 0, "sight": 4, "size": 2, "shape": shapeOfBuilding(2) }
 		}
 	};
-	const to = { "x": 64 * FP, "y": 64 * FP };
+	const to = { "x": 32 * FP, "y": 32 * FP };
 	const across = (order: unknown) => JSON.parse(JSON.stringify(readOrder(order, limits) ?? null));
 
 	for (const order of [
@@ -85,7 +85,7 @@ if (isEntry(import.meta)) {
 		{ "send": [0.5], "to": to },
 		{ "send": [0] },
 		{ "send": [0], "to": { "x": -1, "y": 0 } },
-		{ "send": [0], "to": { "x": 11 * 64 * FP, "y": 0 } },
+		{ "send": [0], "to": { "x": 11 * 32 * FP, "y": 0 } },
 		{ "build": "walker", "to": to },
 		{ "build": "constructor", "to": to },
 		{ "train": [2], "kind": "farm" }

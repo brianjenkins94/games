@@ -1,5 +1,6 @@
 import type { Hub, RtcLink, Transport } from "@brianjenkins94/hub";
 import type { Orders } from "../phaser/things";
+import type { Ground } from "./ground";
 import type { Limits, Start } from "./history";
 import type { Keep, Kept } from "./keep";
 import type { Order } from "./orders";
@@ -24,7 +25,7 @@ const KEPT_FOR = 60000;
 // (as long as this at most is made up at once, so a machine that slept doesn't play on alone)
 const AT_MOST = 1000;
 // How far from where it's drawn a unit can be to go there, not be put there.
-const CLOSE = 128;
+const CLOSE = 64;
 
 // The way to a match's referee, which each player's page has to itself.
 export interface Way { "isHere": boolean; "connect": (transport: Transport, isHost: boolean) => () => void; "close"?: () => void }
@@ -207,6 +208,11 @@ export class Match {
 
 	seenAt(column: number, row: number): "before" | "now" | undefined {
 		return this.own?.seenAt(column, row);
+	}
+
+	// As far as this player's side knows it, which is what its units go by.
+	get ground(): Ground | undefined {
+		return this.own?.ground;
 	}
 
 	// How far along a building is.
@@ -867,6 +873,10 @@ export function myTeam(scene): string | undefined {
 // Whether this player's units see a tile, or have before.
 export function seenAt(scene, column: number, row: number): "before" | "now" | undefined {
 	return matches.get(scene)?.seenAt(column, row);
+}
+
+export function groundOf(scene): Ground | undefined {
+	return matches.get(scene)?.ground;
 }
 
 // How far up a building is, and what it's making.

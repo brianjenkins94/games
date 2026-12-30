@@ -3,7 +3,7 @@ import { isEntry } from "@brianjenkins94/util/env";
 import { FP } from "./simulation";
 
 // (in thousandths of a pixel, about as far as two of the widest reach)
-const CELL = 128 * FP;
+const CELL = 64 * FP;
 const ROW = 2 ** 20;
 
 export interface Box { "left": number; "right": number; "top": number; "bottom": number }
@@ -90,20 +90,20 @@ if (isEntry(import.meta)) {
 		const item = turn % 200;
 
 		places[item] = {
-			"x": about(2000),
-			"y": about(2000)
+			"x": about(1000),
+			"y": about(1000)
 		};
 		near.put(item, places[item]);
 
-		const reach = about(300);
+		const reach = about(150);
 		const [from, to] = [
 			{
-				"x": about(2000),
-				"y": about(2000)
+				"x": about(1000),
+				"y": about(1000)
 			},
 			{
-				"x": about(2000),
-				"y": about(2000)
+				"x": about(1000),
+				"y": about(1000)
 			}
 		];
 		const found = near.around([from, to], reach);
@@ -116,5 +116,5 @@ if (isEntry(import.meta)) {
 	}
 
 	// and few of those who aren't
-	assert.ok(near.around([places[0]], 64 * FP).length < 20);
+	assert.ok(near.around([places[0]], 32 * FP).length < 20);
 }

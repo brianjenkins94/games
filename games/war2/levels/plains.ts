@@ -5,7 +5,6 @@ import terrain from "./terrain.json" with { "type": "json" };
 // One of Warcraft 2's own maps, as Tiled has it.
 const NAME = "Plains of snow BNE";
 
-const TILE = 64;
 // What a tile is, by its gid: land, water, coast, or nothing that can be crossed.
 const [LAND, , COAST] = [0, 1, 2];
 
@@ -13,36 +12,10 @@ interface Tiled {
 	"height": number;
 	"layers": { "type": string; "data"?: number[] }[];
 	"properties": { "name": string; "value": unknown }[];
-	"tilesets": { "columns": number; "image": string; "name": string; "spacing": number; "tilecount": number; "tileheight": number; "tilewidth": number }[];
+	"tileheight": number;
+	"tilesets": { "columns": number; "image": string; "name": string; "spacing": number; "tilecount": number }[];
+	"tilewidth": number;
 	"width": number;
-}
-
-// Its tiles, side by side and as big as the ones here.
-async function paintedTiles(address: string, { columns, spacing, tilecount, tileheight, tilewidth }: Tiled["tilesets"][0]) {
-	const image = new Image();
-	const canvas = document.createElement("canvas");
-
-	// (or what's painted from another site can't be read back)
-	image.crossOrigin = "anonymous";
-	image.src = address;
-	await image.decode();
-	canvas.width = columns * TILE;
-	canvas.height = tilecount / columns * TILE;
-
-	const pen = canvas.getContext("2d");
-
-	pen.imageSmoothingEnabled = false;
-
-	for (let id = 0; id < tilecount; id += 1) {
-		const [column, row] = [
-			id % columns,
-			Math.floor(id / columns)
-		];
-
-		pen.drawImage(image, column * (tilewidth + spacing), row * (tileheight + spacing), tilewidth, tileheight, column * TILE, row * TILE, TILE, TILE);
-	}
-
-	return canvas.toDataURL();
 }
 
 // Of those it has a place for, the first, and the furthest from it that can be walked to.
@@ -86,18 +59,19 @@ export async function plainsOfSnow(): Promise<Level | undefined> {
 		return undefined;
 	}
 
-	const { height, layers, properties, "tilesets": [tileset], width } = map;
+	const { height, layers, properties, tileheight, "tilesets": [tileset], tilewidth, width } = map;
 	const { data } = layers.find(({ type }) => type === "tilelayer");
-	const tilemap = new Tilemap(width, height, TILE, TILE);
-	const { columns, name, tilecount } = tileset;
+	const tilemap = new Tilemap(width, height, tilewidth, tileheight);
+	const { columns, name, spacing, tilecount } = tileset;
 	const said = Object.fromEntries(properties.map((property) => [property.name, property.value as number]));
 
 	tilemap.addTileset(
 		name,
-		await paintedTiles(new URL(tileset.image, answer.url).toString(), tileset),
+		new URL(tileset.image, answer.url).toString(),
 		Array.from({ "length": tilecount }, (_, id) => id).filter((id) => ![LAND, COAST].includes(terrain[name][id + 1])).map(blocking),
 		columns,
-		tilecount / columns
+		tilecount / columns,
+		spacing
 	);
 	tilemap.addPieces("ground", (column, row) => data[row * width + column]);
 

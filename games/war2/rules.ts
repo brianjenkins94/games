@@ -11,27 +11,27 @@ import { build, cancel, moveTo, stop, thenMoveTo, train } from "../../util/phase
 // it takes to make. A building is so many tiles across.
 export const kinds = {
 	"footman": {
-		"speed": 120,
+		"speed": 60,
 		"sight": 4,
-		"shape": octagon(64),
+		"shape": octagon(32),
 		"time": 3
 	},
 	"archer": {
-		"speed": 120,
+		"speed": 60,
 		"sight": 6,
-		"shape": octagon(64),
+		"shape": octagon(32),
 		"time": 3.5
 	},
 	"knight": {
-		"speed": 160,
+		"speed": 80,
 		"sight": 5,
-		"shape": octagon(64),
+		"shape": octagon(32),
 		"time": 4.5
 	},
 	"peasant": {
-		"speed": 120,
+		"speed": 60,
 		"sight": 4,
-		"shape": octagon(64),
+		"shape": octagon(32),
 		"time": 2.25
 	},
 	"farm": {
@@ -79,7 +79,7 @@ const keyOf = (scene, kind: string) => nameOf(scene, kind)[0].toUpperCase();
 const DIM = 0.5;
 const UNSEEN = 1;
 
-const TILE = 64;
+const TILE = 32;
 const TAP = 8;
 const [LEFT, RIGHT] = [0, 2];
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
