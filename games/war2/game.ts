@@ -1,9 +1,10 @@
 import { isEntry } from "@brianjenkins94/util/env";
 import { keepMoving } from "../../util/match";
 import { Ground } from "../../util/match/ground";
+import { showFog } from "../../util/phaser/fog";
 import { load } from "../../util/phaser/Tilemap";
 import { field } from "./levels/field";
-import { dragged, followPointer, kinds, lookAtUnits, moveView } from "./rules";
+import { darknessAt, dragged, followPointer, kinds, lookAtUnits, moveView } from "./rules";
 
 export const name = "war2";
 
@@ -50,6 +51,7 @@ export function create(scene) {
 	scene.scale.setGameSize(VIEW.width, VIEW.height);
 	scene.cameras.main.setBounds(0, 0, field.width * field.tilewidth, field.height * field.tileheight);
 	scene.events.on("joined", () => { lookAtUnits(scene); });
+	showFog(scene, field, (column, row) => darknessAt(scene, column, row));
 	pens.set(scene, scene.add.graphics());
 	scene.input.on("pointerup", (pointer) => { followPointer(scene, pointer); });
 }

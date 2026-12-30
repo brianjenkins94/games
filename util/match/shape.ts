@@ -19,10 +19,8 @@ export function sum(one: Shape, other: Shape): Shape {
 
 // How far out of a shape a place is, from its middle, or how far in, below 0.
 export function outside({ d, h, w }: Shape, dx: number, dy: number): number {
-	const [across, down] = [
-		Math.abs(dx),
-		Math.abs(dy)
-	];
+	const across = Math.abs(dx);
+	const down = Math.abs(dy);
 
 	return Math.max(across - w, down - h, across + down - d);
 }
@@ -31,30 +29,28 @@ export function gap(one: Standing, other: Standing): number {
 	return outside(sum(one.shape, other.shape), one.x - other.x, one.y - other.y);
 }
 
+function turn(shape: Shape, x: number, y: number, dx: number, dy: number, part: number): number {
+	return part > 0 && part < 1
+		? outside(shape, x + dx * part, y + dy * part)
+		: Infinity;
+}
+
 // How far out of a shape a straight line stays, which is least at one of its ends, or where it goes from one side of the
 // shape to the next.
 export function nearest(from: Place, to: Place, middle: Place, shape: Shape): number {
 	const { d, h, w } = shape;
 	const [x, y] = [from.x - middle.x, from.y - middle.y];
 	const [dx, dy] = [to.x - from.x, to.y - from.y];
-	let least = Math.min(outside(shape, x, y), outside(shape, x + dx, y + dy));
+	let least = Math.min(outside(shape, x, y), outside(shape, x + dx, y + dy), turn(shape, x, y, dx, dy, -x / dx), turn(shape, x, y, dx, dy, -y / dy));
 
-	const turn = (length: number, start: number, end: number) => {
-		const part = (end - start) / length;
-
-		if (part > 0 && part < 1) {
-			least = Math.min(least, outside(shape, x + dx * part, y + dy * part));
-		}
-	};
-
-	turn(dx, x, 0);
-	turn(dy, y, 0);
-
-	for (const side of [-1, 1]) {
-		turn(dx, x, side * (d - h));
-		turn(dy, y, side * (d - w));
-		turn(dx - dy, x - y, side * (w - h));
-		turn(dx + dy, x + y, side * (w - h));
+	for (let side = -1; side <= 1; side += 2) {
+		least = Math.min(
+			least,
+			turn(shape, x, y, dx, dy, (side * (d - h) - x) / dx),
+			turn(shape, x, y, dx, dy, (side * (d - w) - y) / dy),
+			turn(shape, x, y, dx, dy, (side * (w - h) - x + y) / (dx - dy)),
+			turn(shape, x, y, dx, dy, (side * (w - h) - x - y) / (dx + dy))
+		);
 	}
 
 	return least;
@@ -64,12 +60,14 @@ export function nearest(from: Place, to: Place, middle: Place, shape: Shape): nu
 // already may go, if it's away from it.
 export function keepsOff(from: Place, to: Place, shape: Shape, standing: Standing[], slack: number): boolean {
 	return standing.every(function(each) {
-		const both = sum(shape, each.shape);
+		const wide = shape.w + each.shape.w;
+		const high = shape.h + each.shape.h;
 
-		if (each.x - both.w > Math.max(from.x, to.x) || each.x + both.w < Math.min(from.x, to.x) || each.y - both.h > Math.max(from.y, to.y) || each.y + both.h < Math.min(from.y, to.y)) {
+		if (each.x - wide > Math.max(from.x, to.x) || each.x + wide < Math.min(from.x, to.x) || each.y - high > Math.max(from.y, to.y) || each.y + high < Math.min(from.y, to.y)) {
 			return true;
 		}
 
+		const both = sum(shape, each.shape);
 		const near = nearest(from, to, each, both);
 
 		return near >= -slack || (near >= outside(both, from.x - each.x, from.y - each.y) && outside(both, to.x - each.x, to.y - each.y) > near);

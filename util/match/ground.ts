@@ -104,6 +104,28 @@ export class Ground {
 			: piece * PIECE * PIECE + area;
 	}
 
+	// Which piece a tile is in, and where in it.
+	pieceAt(column: number, row: number): [piece: number, index: number] {
+		return [
+			Math.floor(row / PIECE) * this.piecesAcross + Math.floor(column / PIECE),
+			row % PIECE * PIECE + column % PIECE
+		];
+	}
+
+	// The one beside it, or none past the edge of the map.
+	pieceBeside(piece: number, across: number, down: number): number | undefined {
+		const [column, row] = [piece % this.piecesAcross + across, Math.floor(piece / this.piecesAcross) + down];
+
+		return column < 0 || row < 0 || column >= this.piecesAcross || row * PIECE >= this.down
+			? undefined
+			: row * this.piecesAcross + column;
+	}
+
+	// Which of a piece's tiles are in any of these areas.
+	tilesOf(piece: number, areas: Set<number>): Uint8Array {
+		return this.areasOf(piece).map((area) => Number(area !== 0 && areas.has(piece * PIECE * PIECE + area)));
+	}
+
 	// How far apart the pieces of two areas are, in tiles.
 	between(area: number, other: number): number {
 		const [from, to] = [area, other].map((each) => Math.floor(each / (PIECE * PIECE)));
@@ -169,6 +191,45 @@ export class Ground {
 		return tile === undefined
 			? 0
 			: this.areaAt(...tile);
+	}
+
+	// Whether any of these tiles, which block, is in the way.
+	isCut(from: Place, to: Place, tiles: [number, number][]): boolean {
+		return tiles.some((tile) => nearest(from, to, this.tiles.middleOf(...tile), this.room) < -FOUND * FP);
+	}
+
+	// These tiles turn out to block. (what's made of the pieces around them is made again when it's next asked for)
+	learn(tiles: [number, number][]) {
+		const reach = this.tiles === this
+			? 0
+			: Math.ceil(this.room.w / (this.tile * FP)) + 1;
+		const changed = new Set<number>();
+
+		for (const [column, row] of tiles) {
+			for (let down = Math.floor((row - reach) / PIECE); down <= Math.floor((row + reach) / PIECE); down += 1) {
+				for (let across = Math.floor((column - reach) / PIECE); across <= Math.floor((column + reach) / PIECE); across += 1) {
+					changed.add(down * this.piecesAcross + across);
+				}
+			}
+		}
+
+		for (const piece of changed) {
+			this.pieces.delete(piece);
+		}
+
+		for (const area of this.beside.keys()) {
+			const piece = Math.floor(area / (PIECE * PIECE));
+
+			if ([-1, 0, 1].some((down) => [-1, 0, 1].some((across) => changed.has(piece + down * this.piecesAcross + across)))) {
+				this.beside.delete(area);
+			}
+		}
+
+		for (const ground of this.fitted.values()) {
+			if (ground !== this) {
+				ground.learn(tiles);
+			}
+		}
 	}
 
 	// In a straight line, all the way.

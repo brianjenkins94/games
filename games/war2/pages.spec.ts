@@ -8,10 +8,10 @@ const SOON = { "timeout": 60_000 };
 const says = (page: Page) => page.locator("#status");
 const speedOf = (page: Page) => page.locator("#speed");
 
-// Where the blue units are on average, in the game's pixels, by their colour. (read in the frame that draws them, as what's
-// drawn is gone after it)
-async function blues(page: Page): Promise<[number, number]> {
-	return page.evaluate(function() {
+// Where the blue units are on average, in the game's pixels, by their colour, and how light it is around some places, from
+// 0 to 255. (read in the frame that draws them, as what's drawn is gone after it)
+async function look(page: Page, places: number[][] = []): Promise<{ "blues": [number, number]; "light": number[] }> {
+	return page.evaluate(function(around) {
 		return new Promise(function look(resolve) {
 			requestAnimationFrame(function() {
 				const canvas = document.querySelector("canvas");
@@ -33,12 +33,23 @@ async function blues(page: Page): Promise<[number, number]> {
 				if (count === 0) {
 					look(resolve);
 				} else {
-					resolve([across / count, down / count]);
+					resolve({
+						"blues": [across / count, down / count],
+						"light": around.map(function([x, y]) {
+							const part = copy.getImageData(x - 32, y - 32, 64, 64).data;
+
+							return part.reduce((sum, value, at) => (at % 4 === 1
+								? sum + value
+								: sum), 0) / (part.length / 4);
+						})
+					});
 				}
 			});
 		});
-	});
+	}, places);
 }
+
+const blues = async (page: Page) => (await look(page)).blues;
 
 async function drag(page: Page, from: number[], to = from) {
 	const box = await page.locator("canvas").boundingBox();
@@ -132,6 +143,31 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 	await guest.locator("#pause").click();
 	await expect(guest.locator("#pause")).toHaveText("Pause");
 	await expect(speedOf(guest)).toHaveValue("8");
+});
+
+test("ground nobody has seen is black, and what was seen is dim", async ({ page }) => {
+	const [never, left, reached] = [
+		[60, 420],
+		[500, 420],
+		[1180, 420]
+	];
+	const light = async () => (await look(page, [never, left, reached])).light;
+
+	await page.goto(`./?room=${crypto.randomUUID()}`);
+	await expect(says(page)).toContainText("You're blue", SOON);
+	await speedOf(page).selectOption("8");
+	await expect.poll(light, SOON).toEqual([0, expect.any(Number), 0]);
+
+	const [, seen] = await light();
+
+	expect(seen).toBeGreaterThan(100);
+
+	await drag(page, [30, 30], [1240, 670]);
+	await drag(page, [1100, 200]);
+	// (a little of what's drawn there is flowers)
+	await expect.poll(async () => (await light())[2], SOON).toBeGreaterThan(seen * 0.8);
+	await expect.poll(async () => Math.abs((await light())[1] - seen / 2), SOON).toBeLessThan(5);
+	expect((await light())[0]).toBe(0);
 });
 
 test("a scene of 600 ticks, which take 30 seconds, plays in 4", async ({ page }) => {

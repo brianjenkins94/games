@@ -14,7 +14,7 @@ export interface Near extends Standing { "speed": number; "move"?: Move }
 // How far it may go this turn, along a way that's across and down by one, or by none.
 export interface Border { "across": number; "down": number; "most": number }
 
-const mostIn = ({ speed }: Near) => Math.trunc(speed * TICK * FP / 1000) * CHECK;
+export const mostIn = ({ speed }: { "speed": number }) => Math.trunc(speed * TICK * FP / 1000) * CHECK;
 
 // The same whichever of the two asks, as both pages have to come to it.
 const isFirst = (one: Near, other: Near) => one.x < other.x || (one.x === other.x && one.y < other.y);

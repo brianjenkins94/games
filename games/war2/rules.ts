@@ -1,5 +1,5 @@
 import Phaser from "phaser";
-import { myTeam } from "../../util/match";
+import { myTeam, seenAt } from "../../util/match";
 import { octagon } from "../../util/match/shape";
 import { moveTo } from "../../util/phaser/things";
 
@@ -21,6 +21,10 @@ export const kinds = {
 		"shape": octagon(64)
 	}
 };
+
+// The ground nobody on a player's side sees now, and what they never have, from 0 up to 1.
+const DIM = 0.5;
+const UNSEEN = 1;
 
 const TAP = 8;
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
@@ -66,6 +70,16 @@ export function followPointer(scene, pointer) {
 	} else {
 		sendUnits(scene, pointer);
 	}
+}
+
+export function darknessAt(scene, column: number, row: number) {
+	const seen = seenAt(scene, column, row);
+
+	return seen === "now"
+		? 0
+		: seen === "before"
+			? DIM
+			: UNSEEN;
 }
 
 export function lookAtUnits(scene) {

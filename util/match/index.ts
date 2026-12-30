@@ -185,6 +185,10 @@ export class Match {
 		return this.teams.every((team) => this.seats[team] !== undefined);
 	}
 
+	seenAt(column: number, row: number): "before" | "now" | undefined {
+		return this.own?.side.seenAt(column, row);
+	}
+
 	// For everyone in the match, so only its host sets it.
 	setSpeed(speed: number) {
 		if (!this.hosting || !SPEEDS.includes(speed)) {
@@ -723,6 +727,11 @@ export function joinMatch(scene, { limits, name, teams }: Pick<MatchOptions, "li
 
 export function myTeam(scene): string | undefined {
 	return matches.get(scene)?.team;
+}
+
+// Whether this player's units see a tile, or have before.
+export function seenAt(scene, column: number, row: number): "before" | "now" | undefined {
+	return matches.get(scene)?.seenAt(column, row);
 }
 
 export function keepMoving(scene) {

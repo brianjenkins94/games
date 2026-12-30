@@ -79,6 +79,9 @@ export async function play(module: GameModule): Promise<{ "game": any; "scene": 
 	const { "default": Phaser } = await import("phaser");
 	const { createScene } = await import("./scene");
 
+	// (a picture is sent to a graphics card as it changes, and there is none)
+	Phaser.Textures.TextureSource.prototype.update = nothing;
+
 	return new Promise(function(resolve) {
 		const game = new Phaser.Game({
 			"type": Phaser.HEADLESS,

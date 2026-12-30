@@ -1,10 +1,11 @@
 {
   "title": "Fog",
-  "why": "A side sees what its units see, and remembers the ground it has seen. The other's units already come and go by what's in sight, and what isn't is never sent (F-3). What's left is to show it: the ground nobody has seen is black, what was seen is dim, and each kind of unit sees as far as it does (F-22). Pre-cut drew it (games/war2/src/render/fog.ts there). Its way is worth keeping: the fog is by the piece, painted again only when what's seen in it or a tile around it changes, and what each side has seen is kept by the piece too (F-14). Finding a way (F-9) is to go by it as pre-cut's did: ground a side hasn't seen is taken as open, and the way is found again when it turns out not to be, or a unit's way tells its player what's out there.",
-  "parent": "F-4",
+  "why": "A side sees what its units see, and remembers the ground it has seen: what nobody has seen is black, what was seen is dim, and each kind of unit sees as far as it does (F-22). The other's units come and go by the same sight (F-3), and as neither page is told what the other has seen, only its own knows. What a side has seen (explored.ts) isn't stored: it's worked out from its units' moves, which are kept from the start, as a page loads (17 ms for 40 units that have gone 145 tiles). It's kept by the piece (F-14), so ground nobody has reached takes nothing. Units find their way by it, as pre-cut's did: ground nobody has seen is taken as open, and as a turn ends whoever's way is cut by what's just been seen finds another. So a player who sends units into the dark learns what's there as they get to it, a group walks into a bay and out again, and one sent into a lake ends on its shore. That's once a turn, as one goes 40 pixels in it and sees 4 tiles at least. util/phaser/fog.ts (F-6) draws it: a picture of a pixel a tile, as big as the view and laid over it, stretched so its edges come out soft, under the units and over the ground. Pre-cut (games/war2/src/render there) stamped each piece's fog into a texture of 512 by 512, with edges from Warcraft 2's own tiles, and painted it again as what's seen changed. At a pixel a tile there's nothing to save by that. How dark each is, is the game's to say (`darknessAt`, in war2's rules.ts).",
+  "parent": "F-3",
+  "owns": [
+    "util/match/explored.ts"
+  ],
   "needs": [
-    "F-3",
-    "F-9",
-    "F-22"
+    "F-9"
   ]
 }

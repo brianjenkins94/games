@@ -2,7 +2,9 @@ import type { Ground } from "./ground";
 import type { Standing } from "./shape";
 import type { Body, Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
+import { PIECE } from "../phaser/pieces";
 import { apart } from "./ground";
+import { Nearby } from "./nearby";
 import { gap, keepsOff, octagon } from "./shape";
 import { distance, FP } from "./simulation";
 
@@ -11,7 +13,7 @@ const NEAR = 16;
 // Within this many tiles of its own place one leaves the flow field for a search of its own, so a group shares a field.
 const UP_CLOSE = 6;
 // How far from its end that search looks, as the way round may lead away from it.
-const LOOKED_OVER = 8;
+export const LOOKED_OVER = 8;
 
 // How far into each other two may be, in pixels, or the gap between two that stand corner to corner is a line
 // nothing lands on.
@@ -23,6 +25,8 @@ const MOST_FOUND = 1024;
 // What a step costs, straight and from corner to corner.
 const STRAIGHT = 10;
 const DIAGONAL = 14;
+const TILES = PIECE * PIECE;
+const FAR = 2 ** 31 - 1;
 
 type Tile = [number, number];
 
@@ -162,7 +166,9 @@ class FlowField {
 
 	private readonly areas = new Set<number>();
 	private readonly ground: Ground;
-	private costs = new Map<number, number>();
+	private costs = new Int32Array(0);
+	// (where each piece is in them)
+	private slots = new Map<number, number>();
 
 	constructor(ground: Ground, goal: Tile) {
 		this.ground = ground;
@@ -203,45 +209,80 @@ class FlowField {
 	}
 
 	private costOf([column, row]:Tile): number {
-		return this.ground.areaAt(column, row) === 0
+		if (column < 0 || row < 0 || column >= this.ground.across || row >= this.ground.down) {
+			return Infinity;
+		}
+
+		const [piece, index] = this.ground.pieceAt(column, row);
+		const slot = this.slots.get(piece);
+
+		return slot === undefined || this.costs[slot * TILES + index] === FAR
 			? Infinity
-			: this.costs.get(row * this.ground.across + column) ?? Infinity;
+			: this.costs[slot * TILES + index];
 	}
 
+	// (in arrays, piece after piece, as it's all but everything a way takes)
 	private flow() {
-		const { across } = this.ground;
-		const heap = new Heap();
-		const done = new Set<number>();
-		let at = this.goal[1] * across + this.goal[0];
+		const { ground } = this;
+		const pieces = [
+			...new Set([...this.areas].map((area) => Math.floor(area / TILES)))
+		];
 
-		this.costs = new Map([
-			[at, 0]
-		]);
+		this.slots = new Map(pieces.map((piece, slot) => [piece, slot]));
+		this.costs = new Int32Array(pieces.length * TILES).fill(FAR);
 
-		while (at !== undefined) {
-			if (!done.has(at)) {
-				const cost = this.costs.get(at);
-				const column = at % across;
-				const row = Math.floor(at / across);
+		const isOpen = new Uint8Array(pieces.length * TILES);
+		const beside = new Int32Array(pieces.length * 9);
 
-				done.add(at);
+		for (const [slot, piece] of pieces.entries()) {
+			isOpen.set(ground.tilesOf(piece, this.areas), slot * TILES);
 
-				for (let y = row - 1; y <= row + 1; y += 1) {
-					for (let x = column - 1; x <= column + 1; x += 1) {
-						const next = y * across + x;
-						const total = cost + (x === column || y === row
-							? STRAIGHT
-							: DIAGONAL);
+			for (let index = 0; index < 9; index += 1) {
+				beside[slot * 9 + index] = this.slots.get(ground.pieceBeside(piece, index % 3 - 1, Math.floor(index / 3) - 1)) ?? -1;
+			}
+		}
 
-						if (this.areas.has(this.ground.areaAt(x, y)) && total < (this.costs.get(next) ?? Infinity)) {
-							this.costs.set(next, total);
-							heap.push(total, next);
+		const [piece, index] = ground.pieceAt(...this.goal);
+		const start = this.slots.get(piece) * TILES + index;
+		// (what's next is a step further at most, so those as far as each other wait together)
+		const waiting: number[][] = Array.from({ "length": DIAGONAL + 1 }, () => []);
+		let count = 1;
+
+		this.costs[start] = 0;
+		waiting[0].push(start);
+
+		for (let cost = 0; count > 0; cost += 1) {
+			const now = waiting[cost % waiting.length];
+
+			for (const at of now) {
+				if (this.costs[at] === cost) {
+					const slot = Math.floor(at / TILES);
+					const column = at % PIECE;
+					const row = Math.floor(at % TILES / PIECE);
+
+					for (let y = row - 1; y <= row + 1; y += 1) {
+						for (let x = column - 1; x <= column + 1; x += 1) {
+							const inside = x >= 0 && y >= 0 && x < PIECE && y < PIECE;
+							const there = inside
+								? slot
+								: beside[slot * 9 + (Math.floor(y / PIECE) + 1) * 3 + Math.floor(x / PIECE) + 1];
+							const next = there * TILES + (y + PIECE) % PIECE * PIECE + (x + PIECE) % PIECE;
+							const total = cost + (x === column || y === row
+								? STRAIGHT
+								: DIAGONAL);
+
+							if (there !== -1 && isOpen[next] === 1 && total < this.costs[next]) {
+								this.costs[next] = total;
+								waiting[total % waiting.length].push(next);
+								count += 1;
+							}
 						}
 					}
 				}
 			}
 
-			at = heap.pop();
+			count -= now.length;
+			now.length = 0;
 		}
 	}
 }
@@ -262,6 +303,12 @@ export class Ways {
 
 	constructor(ground: Ground) {
 		this.ground = ground;
+	}
+
+	// (the ground isn't as it was thought to be)
+	forget() {
+		this.fields.length = 0;
+		this.found.clear();
 	}
 
 	// The nearest to where it's sent that it can get to and stand on, with nobody there. Everyone rests on a grid of
@@ -378,12 +425,21 @@ export class Ways {
 		const near = standing.filter((each) => gap({ ...middle, "shape": shape }, each) < 2 * reach);
 		// (one may be a little further into another that's going, and can go on along it)
 		const [deep, others] = [true, false].map((isDeep) => near.filter((each) => (gap({ ...from, "shape": shape }, each) < -SLACK * FP) === isDeep));
-		const canPass = (place: Place, there: Place) => keepsOff(place, there, shape, others, SLACK * FP)
+		const wide = Math.max(shape.w, shape.h) + Math.max(0, ...near.map((each) => Math.max(each.shape.w, each.shape.h)));
+		const nearby = new Nearby<Standing>();
+		// (`by` is those near where it goes, a quarter of a tile at most)
+		const canPass = (place: Place, there: Place, by: Standing[]) => keepsOff(place, there, shape, by, SLACK * FP)
 			&& deep.every((each) => keepsOff(place, there, shape, [each], -gap({ ...from, "shape": shape }, each)));
+
+		for (const each of others) {
+			nearby.put(each, each);
+		}
+
 		// (one that's going is on no grid)
 		const isOnGrid = near.every(({ x, y }) => x % quarter === 0 && y % quarter === 0);
-		// (whether it can be stood on, and whether someone's too near it, once for each)
-		const known = new Map<number, { "open": boolean; "tight": boolean }>();
+		const standingBy = (place: Place) => nearby.around([place], wide + quarter);
+		// (whether it can be stood on, who's by it, and whether they're too near, once for each)
+		const known = new Map<number, { "open": boolean; "by": Standing[]; "tight": boolean }>();
 		const [start, end] = [-1, -2];
 		const placeOf = (at: number): Place => (at === start
 			? from
@@ -410,22 +466,28 @@ export class Ways {
 
 					if (Math.max(Math.abs(there.x - middle.x), Math.abs(there.y - middle.y)) <= reach) {
 						if (!known.has(each)) {
+							const isOpen = ground.canStand(there);
+							const by = isOpen
+								? standingBy(there)
+								: [];
+
 							known.set(each, {
-								"open": ground.canStand(there),
-								"tight": near.some((other) => gap({ ...there, "shape": shape }, other) < -SLACK * FP)
+								"open": isOpen,
+								"by": by,
+								"tight": [...deep, ...by].some((other) => gap({ ...there, "shape": shape }, other) < -SLACK * FP)
 							});
 						}
 
-						const { open, tight } = known.get(each);
+						const { by, open, tight } = known.get(each);
 
-						if (open && ((!tight && at !== start && isOnGrid) || canPass(place, there)) && (at !== start || ground.canGo(from, there))) {
+						if (open && ((!tight && at !== start && isOnGrid) || canPass(place, there, by)) && (at !== start || ground.canGo(from, there))) {
 							next.push(each);
 						}
 					}
 				}
 			}
 
-			if (to !== undefined && Math.max(Math.abs(place.x - to.x), Math.abs(place.y - to.y)) <= quarter && ground.canGo(place, to) && canPass(place, to)) {
+			if (to !== undefined && Math.max(Math.abs(place.x - to.x), Math.abs(place.y - to.y)) <= quarter && ground.canGo(place, to) && canPass(place, to, standingBy(to))) {
 				next.push(end);
 			}
 
@@ -447,7 +509,9 @@ export class Ways {
 		const area = ground.areaAt(...start);
 		const middle = (tile: Tile) => ground.middleOf(...tile);
 		// (past those standing, or as if they weren't, for when they've moved on)
-		const upClose = (here: Place) => this.findUpClose(here, to, standing) ?? this.findUpClose(here, to, []);
+		const upClose = (here: Place) => (this.canGo(here, to, standing)
+			? [to]
+			: this.findUpClose(here, to, standing) ?? this.findUpClose(here, to, []));
 		// (one to a place nearby that's shut off from here is no use)
 		const shared = this.fields.find((field) => isNear(field.goal, goal) && this.areasBetween(area, ground.areaAt(...field.goal)) !== undefined);
 		const near = isNear(start, goal)
@@ -664,22 +728,22 @@ if (isEntry(import.meta)) {
 			unit % 3,
 			Math.floor(unit / 3)
 		];
-		const { areaAt } = big;
+		const { tilesOf } = big;
 		let asked = 0;
 
-		big.areaAt = function(column, row) {
+		big.tilesOf = function(piece, areas) {
 			asked += 1;
 
-			return areaAt.call(big, column, row);
+			return tilesOf.call(big, piece, areas);
 		};
 
 		const way = group.find(big.middleOf(1900 + across, 2000 + down), big.middleOf(2200 + across, 2000 + down));
 
-		big.areaAt = areaAt;
+		big.tilesOf = tilesOf;
 		assert.deepEqual(way.at(-1), big.middleOf(2200 + across, 2000 + down));
 
 		return asked;
 	});
 
-	assert.ok(Math.max(...asks.slice(1)) < asks[0] / 4, asks.join(", "));
+	assert.ok(asks[0] > 0 && asks.slice(1).every((asked) => asked === 0), asks.join(", "));
 }
