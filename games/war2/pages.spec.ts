@@ -66,6 +66,27 @@ async function drag(page: Page, from: number[], to = from, button: "left" | "rig
 
 const send = async (page: Page, to: number[]) => drag(page, to, to, "right");
 
+async function step(page: Page, ticks: number) {
+	await page.locator("#step").evaluate(function(button: HTMLElement, times) {
+		for (let time = 0; time < times; time += 1) {
+			button.click();
+		}
+	}, ticks);
+}
+
+// Where they are once they've come to a stop.
+async function settled(page: Page): Promise<[number, number]> {
+	const before = await blues(page);
+
+	await page.waitForTimeout(500);
+
+	const [x, y] = await blues(page);
+
+	return x === before[0] && y === before[1]
+		? [x, y]
+		: settled(page);
+}
+
 test("two pages play one match, at the speed its host sets", async ({ page, context }) => {
 	const room = `./?room=${crypto.randomUUID()}`;
 	const [blue, red] = [page, await context.newPage()];
@@ -160,9 +181,10 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 test("the right button sends units, with shift there next, and S stops them", async ({ page }) => {
 	await page.goto(`./?room=${crypto.randomUUID()}`);
 	await expect(says(page)).toContainText("You're blue", SOON);
-	await speedOf(page).selectOption("2");
+	// (by the step, so it's the same however slow the machine is)
+	await page.locator("#pause").click();
 
-	const start = await blues(page);
+	const start = await settled(page);
 	// (up, as the bottom edge is near, and moves the view)
 	const [across, above] = [
 		[start[0] + 320, start[1]],
@@ -181,27 +203,35 @@ test("the right button sends units, with shift there next, and S stops them", as
 	await send(page, start);
 	await page.keyboard.up("Shift");
 
-	// there, and there, and back
-	for (const to of [across, above, start]) {
-		await expect.poll(async () => near(to), { ...SOON, "intervals": [50] }).toBeLessThan(60);
+	// there, and there, and back, at 6 pixels a tick
+	for (const [to, ticks] of [
+		[across, 54],
+		[above, 32],
+		[start, 70]
+	] as const) {
+		await step(page, ticks);
+		await expect.poll(async () => near(to), SOON).toBeLessThan(60);
 	}
 
-	// (they'd go 320 pixels, and the third they've gone by then is where they stay)
+	// (20 ticks are 120 pixels of 320, and one that's stopped goes a tile on at most)
+	await settled(page);
 	await send(page, across);
-	await expect.poll(async () => near(start), { ...SOON, "intervals": [50] }).toBeGreaterThan(80);
+	await step(page, 20);
+	await expect.poll(async () => near(start), SOON).toBeGreaterThan(80);
 	await page.keyboard.press("s");
-	await page.waitForTimeout(700);
+	await step(page, 40);
 
-	const stopped = await blues(page);
+	const stopped = await settled(page);
 
 	expect(stopped[0] - start[0]).toBeLessThan(260);
-	await page.waitForTimeout(500);
-	expect(await blues(page)).toEqual(stopped);
+	await step(page, 40);
+	expect(await settled(page)).toEqual(stopped);
 
 	// the left button on open ground lets go of them, so there's nobody to send
 	await drag(page, [30, 30]);
 	await send(page, across);
-	await page.waitForTimeout(500);
+	await step(page, 40);
+	await settled(page);
 	// (without the rings around them there's a little more blue)
 	expect(await near(stopped)).toBeLessThan(5);
 });
