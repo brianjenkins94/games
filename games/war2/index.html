@@ -20,11 +20,18 @@
 			min-height: 0;
 		}
 
-		#bar {
+		#bar, #choices {
 			display: flex;
 			gap: 12px;
 			align-items: center;
 			padding: 6px 12px;
+		}
+
+		/* (as tall with nothing in it, so the field stays where it is) */
+		#choices {
+			height: 24px;
+			overflow-x: auto;
+			white-space: nowrap;
 		}
 
 		#invitation {
@@ -43,6 +50,7 @@
 		<input id="invitation" aria-label="Send this address to another player" readonly hidden />
 	</div>
 	<div id="game-container"></div>
+	<div id="choices"></div>
 	<script type="module" src="./index.ts"></script>
 </body>
 </html>

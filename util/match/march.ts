@@ -60,19 +60,21 @@ export class March {
 	// (by the shape they're for)
 	private readonly ways = new Map<Ground, Ways>();
 	private last = "";
-	// Those of the other sides, as the turn began.
+	// Those of the other sides, and their buildings, as the turn began.
 	private others: Near[] = [];
 	private othersNearby = new Nearby<Near>();
+	private theirBuildings = new Nearby<Near>();
 	private parts = new Map<number, Part>();
 	// How far the widest reaches from its middle, and the fastest goes in a turn.
 	private readonly widest: number;
 	private readonly furthest: number;
+	private readonly widestBuilding: number;
 
 	constructor({ ground, kinds }: Limits, units: Units) {
 		this.ground = ground;
 		this.kinds = kinds;
 		this.units = units;
-		this.widest = Math.max(...Object.values(kinds).map(({ shape }) => Math.max(shape.w, shape.h)));
+		[this.widest, this.widestBuilding] = [false, true].map((isBuilding) => Math.max(0, ...Object.values(kinds).filter(({ size }) => (size !== undefined) === isBuilding).map(({ shape }) => Math.max(shape.w, shape.h))));
 		this.furthest = Math.max(...Object.values(kinds).map(mostIn));
 	}
 
@@ -82,14 +84,20 @@ export class March {
 
 		this.others = others;
 		this.othersNearby = new Nearby();
+		this.theirBuildings = new Nearby();
 
 		for (const other of others) {
-			this.othersNearby.put(other, other);
+			(other.site === undefined
+				? this.othersNearby
+				: this.theirBuildings).put(other, other);
 		}
 
 		this.parts = new Map(units.entities.map((unit) => [
 			unit,
-			{ "from": units.placeOf(unit), "borders": this.bordersOf(unit) }
+			{
+				"from": units.placeOf(unit),
+				"borders": this.bordersOf(unit)
+			}
 		]));
 	}
 
@@ -119,9 +127,13 @@ export class March {
 		const taken = isNext
 			? []
 			: this.takenBut(sent);
-		const middle = middleOf([...from.values()]);
+		const middle = middleOf([
+			...from.values()
+		]);
 		const asked = `${[...sent].sort((one, other) => one - other).join(" ")} to ${this.ground.tileAt(place).join(" ")}`;
-		const isSpread = Math.max(...[...from.values()].map((each) => far(each, middle))) > SPREAD * this.wide;
+		const isSpread = Math.max(...[
+			...from.values()
+		].map((each) => far(each, middle))) > SPREAD * this.wide;
 		const places = sent.length > 1 && (asked === this.last || isSpread)
 			? this.closeUp(from, middle, place, taken)
 			: this.keepShape(from, middle, place, taken);
@@ -187,7 +199,10 @@ export class March {
 		for (const unit of units.standing.filter((each) => next[each].length > 0)) {
 			const [{ order }] = next[unit];
 
-			groups.set(order, [...groups.get(order) ?? [], unit]);
+			groups.set(order, [
+				...groups.get(order) ?? [],
+				unit
+			]);
 		}
 
 		for (const group of groups.values()) {
@@ -210,7 +225,9 @@ export class March {
 
 	private setOut(legs: Map<number, Leg>) {
 		const { units } = this;
-		const sent = [...legs.keys()];
+		const sent = [
+			...legs.keys()
+		];
 		const standing = this.everyoneStanding(sent);
 		const middle = middleOf(sent.map((unit) => units.placeOf(unit)));
 		const [lead, ...rest] = [...sent].sort((one, other) => far(units.placeOf(one), middle) - far(units.placeOf(other), middle));
@@ -237,7 +254,10 @@ export class March {
 	private nextOrder(): number {
 		const { next, number } = this.units.order;
 
-		return 1 + Math.max(0, ...this.units.entities.flatMap((unit) => [number[unit], ...next[unit].map(({ order }) => order)]));
+		return 1 + Math.max(0, ...this.units.entities.flatMap((unit) => [
+			number[unit],
+			...next[unit].map(({ order }) => order)
+		]));
 	}
 
 	private forgetNext(told: number[]) {
@@ -257,29 +277,72 @@ export class March {
 
 		return [
 			...this.others.filter(isStill),
-			...units.entities.filter((unit) => !sent.includes(unit)).map((unit) => this.standing(unit, units.endOf(unit)))
+			...units.entities.filter((unit) => !sent.includes(unit)).map((unit) => this.standing(unit, units.endOf(unit))),
+			...units.buildings.map((building) => this.standing(building))
 		];
 	}
 
-	// These tiles have been seen to block, so whoever's way they cut finds another from where it is.
+	// These tiles have been seen to block.
 	learn(tiles: [number, number][]) {
-		const { units } = this;
-
 		this.ground.learn(tiles);
+		this.findOthers((ground, from, to) => ground.isCut(from, to, tiles));
+	}
 
+	// A building's in the way from now on, or isn't any more.
+	put(building: Standing) {
+		this.ground.put(building);
+		this.findOthers((ground, from, to) => ground.isCutBy(from, to, building));
+	}
+
+	take(building: Place) {
+		this.ground.take(building);
+		this.forgetWays();
+	}
+
+	// Whoever stands on a building's ground, or is to, goes to the nearest place that isn't.
+	clear(site: Standing) {
+		const { units } = this;
+		const isOnIt = (unit: number, place: Place) => gap(this.standing(unit, place), site) < -SLACK * FP;
+
+		for (const unit of units.entities.filter((each) => isOnIt(each, units.endOf(each)))) {
+			const from = units.placeOf(unit);
+			const to = this.waysOf(unit).findPlace(from, units.endOf(unit), this.takenBut([unit]));
+
+			if (to !== undefined) {
+				this.setOut(new Map([
+					[
+						unit,
+						{
+							"to": to,
+							"order": this.nextOrder(),
+							"speed": units.isGoing(unit)
+								? units.order.speed[unit]
+								: this.kindOf(unit).speed
+						}
+					]
+				]));
+			}
+		}
+	}
+
+	private forgetWays() {
 		for (const ways of this.ways.values()) {
 			ways.forget();
 		}
+	}
 
-		for (const unit of units.going.filter((each) => this.isCutOff(each, tiles))) {
+	// Whoever's way is cut finds another from where it is.
+	private findOthers(isCut: (ground: Ground, from: Place, to: Place) => boolean) {
+		const { units } = this;
+
+		this.forgetWays();
+
+		for (const unit of units.going.filter((each) => units.wayOf(each).some((there, index, way) => isCut(this.groundOf(each), way[index - 1] ?? units.placeOf(each), there)))) {
 			const from = units.placeOf(unit);
 			const ways = this.waysOf(unit);
 			const taken = this.takenBut([unit]);
 			const place = ways.findPlace(from, units.order.sent[unit], taken) ?? ways.findPlace(from, this.nearestInLine(unit), taken);
-			const standing = [
-				...this.others.filter(isStill),
-				...units.standing.map((each) => this.standing(each))
-			];
+			const standing = this.everyoneStanding([]);
 
 			units.setWay(unit, place === undefined
 				? []
@@ -305,14 +368,13 @@ export class March {
 	private bordersOf(unit: number): Border[] {
 		const body = this.units.bodyOf(unit);
 
-		return bordersOf({ ...body, ...this.kindOf(unit) }, this.othersNearby.around([body], this.reachOf(unit) + 2 * this.furthest));
-	}
-
-	private isCutOff(unit: number, tiles: [number, number][]): boolean {
-		const ground = this.groundOf(unit);
-		const way = this.units.wayOf(unit);
-
-		return way.some((there, index) => ground.isCut(way[index - 1] ?? this.units.placeOf(unit), there, tiles));
+		return bordersOf({
+			...body,
+			...this.kindOf(unit)
+		}, [
+			...this.othersNearby.around([body], this.reachOf(unit) + 2 * this.furthest),
+			...this.theirBuildings.around([body], this.reachOf(unit) + this.widestBuilding + this.furthest)
+		]);
 	}
 
 	// Nobody steps into another. The sooner one gets to its place the sooner it goes, and those in its way that aren't getting
@@ -335,7 +397,10 @@ export class March {
 
 		const left = new Map(units.going.map((unit) => [
 			unit,
-			leftOf({ "body": units.placeOf(unit), "way": units.wayOf(unit) })
+			leftOf({
+				"body": units.placeOf(unit),
+				"way": units.wayOf(unit)
+			})
 		]));
 		const { speed } = units.order;
 		const queue = [...left].sort((one, other) => this.lastness(one[0]) - this.lastness(other[0]) || one[1] / speed[one[0]] - other[1] / speed[other[0]]).map(([unit]) => unit);
@@ -415,7 +480,9 @@ export class March {
 	}
 
 	private laneOf(unit: number, rank: number): Lane {
-		const places: Place[] = [this.units.placeOf(unit)];
+		const places: Place[] = [
+			this.units.placeOf(unit)
+		];
 		let left = LANE * this.wide;
 
 		for (const there of this.units.wayOf(unit)) {
@@ -626,7 +693,8 @@ export class March {
 	private everyoneStanding(but: number[]): Standing[] {
 		return [
 			...this.others.filter(isStill),
-			...this.units.standing.filter((each) => !but.includes(each)).map((each) => this.standing(each))
+			...this.units.standing.filter((each) => !but.includes(each)).map((each) => this.standing(each)),
+			...this.units.buildings.map((building) => this.standing(building))
 		];
 	}
 
@@ -641,8 +709,15 @@ export class March {
 		return this.units.around(places, this.reachOf(unit) + by).filter((each) => each !== unit);
 	}
 
-	private othersBy(unit: number, places: Place[], by = 0): Near[] {
-		return this.othersNearby.around(places, this.reachOf(unit) + by).filter(isStill);
+	// (and whatever's built, whoever's it is)
+	private othersBy(unit: number, places: Place[], by = 0): Standing[] {
+		const reach = this.reachOf(unit) + by;
+
+		return [
+			...this.othersNearby.around(places, reach).filter(isStill),
+			...this.theirBuildings.around(places, reach + this.widestBuilding),
+			...this.units.buildingsAround(places, reach + this.widestBuilding).map((building) => this.standing(building))
+		];
 	}
 
 	private standingBy(unit: number, places: Place[], by = 0): Standing[] {
@@ -698,7 +773,9 @@ export class March {
 	}
 
 	private closeUp(from: Map<number, Place>, middle: Place, place: Place, taken: Standing[]): Map<number, Place> {
-		const sent = [...from.keys()];
+		const sent = [
+			...from.keys()
+		];
 		// (as far from each other as the widest needs)
 		const wide = Math.max(...sent.map((unit) => 2 * this.kindOf(unit).shape.w));
 		const claimed = [...taken];
@@ -848,7 +925,10 @@ export class March {
 				? this.matesBy(unit, places, by).filter((each) => units.isGoing(each) && units.wait.still[each] > 0).map((each) => this.standing(each))
 				: []
 		];
-		const ahead = standingNear([from, ...along.slice(0, AHEAD).map(({ place }) => place)]);
+		const ahead = standingNear([
+			from,
+			...along.slice(0, AHEAD).map(({ place }) => place)
+		]);
 		const blocked = ahead.length === 0
 			? -1
 			: along.findIndex(({ place }, index) => index < AHEAD && !keepsOff(along[index - 1]?.place ?? from, place, shape, ahead, TOUCHING));
@@ -899,7 +979,7 @@ export class March {
 		const [dx, dy] = [place.x - from.x, place.y - from.y];
 		const length = Math.max(1, distance(dx, dy));
 
-		return this.others.filter((each) => near.includes(each)).map((each) => ({
+		return this.others.filter((each) => each.site === undefined && near.includes(each)).map((each) => ({
 			...each,
 			"x": each.x + Math.trunc(dy * this.wide / 2 / length),
 			"y": each.y - Math.trunc(dx * this.wide / 2 / length)
@@ -976,7 +1056,7 @@ export class March {
 	private go(unit: number, tick: number, lanes: Lane[]): boolean {
 		const { units } = this;
 		const part = this.parts.get(unit);
-		const moves = units.history.moves[unit];
+		const deeds = units.history.deeds[unit];
 		const body = units.bodyOf(unit);
 		const { move, x, y } = body;
 		const { next, sent, wanted } = this.stepOf(unit, tick);
@@ -991,7 +1071,7 @@ export class March {
 			if (move?.speed !== 0 || move.x !== sent.x || move.y !== sent.y) {
 				const waits = { ...sent, "at": tick, "speed": 0 };
 
-				moves.push(waits);
+				deeds.push(waits);
 				units.move[unit] = waits;
 			}
 
@@ -1003,7 +1083,7 @@ export class March {
 		}
 
 		if (sent !== move && (units.isGoing(unit) || move !== undefined)) {
-			moves.push(sent);
+			deeds.push(sent);
 		}
 
 		units.setBody(unit, next);

@@ -49,6 +49,11 @@ export class Nearby<Item> {
 		this.cellOf.set(item, cell);
 	}
 
+	remove(item: Item) {
+		this.cells.get(this.cellOf.get(item))?.delete(item);
+		this.cellOf.delete(item);
+	}
+
 	// Everyone as near as that to any of these places, across and down, and some that are a little further.
 	around(places: Place[], reach: number): Item[] {
 		const found: Item[] = [];
@@ -84,13 +89,22 @@ if (isEntry(import.meta)) {
 	for (let turn = 0; turn < 2000; turn += 1) {
 		const item = turn % 200;
 
-		places[item] = { "x": about(2000), "y": about(2000) };
+		places[item] = {
+			"x": about(2000),
+			"y": about(2000)
+		};
 		near.put(item, places[item]);
 
 		const reach = about(300);
 		const [from, to] = [
-			{ "x": about(2000), "y": about(2000) },
-			{ "x": about(2000), "y": about(2000) }
+			{
+				"x": about(2000),
+				"y": about(2000)
+			},
+			{
+				"x": about(2000),
+				"y": about(2000)
+			}
 		];
 		const found = near.around([from, to], reach);
 

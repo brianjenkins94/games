@@ -68,6 +68,14 @@ field.addTileset("red footman", new URL("../assets/sprites/red-footman.svg", imp
 field.addTileset("red archer", new URL("../assets/sprites/red-archer.svg", import.meta.url).toString(), ofKind("archer"));
 field.addTileset("red knight", new URL("../assets/sprites/red-knight.svg", import.meta.url).toString(), ofKind("knight"));
 
+// (what's built isn't on the level, so it isn't one of its tiles)
+export const buildings = {
+	"blue farm": new URL("../assets/sprites/blue-farm.svg", import.meta.url).toString(),
+	"blue barracks": new URL("../assets/sprites/blue-barracks.svg", import.meta.url).toString(),
+	"red farm": new URL("../assets/sprites/red-farm.svg", import.meta.url).toString(),
+	"red barracks": new URL("../assets/sprites/red-barracks.svg", import.meta.url).toString()
+};
+
 field.addPieces("ground", groundAt);
 
 field.addObjectLayer("units")

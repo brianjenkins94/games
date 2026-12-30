@@ -34,12 +34,12 @@ export class Explored {
 		return this.pieces.get(this.pieceOf(column, row))?.[row % PIECE * PIECE + column % PIECE] === 1;
 	}
 
-	// All that one saw as each turn ended, from where it began.
-	seeAlong(start: Place, moves: Move[], turns: number, sight: number) {
+	// All that one saw as each turn ended, from where and when it began.
+	seeAlong(start: Place, moves: Move[], from: number, to: number, sight: number) {
 		let last = this.real.tileAt(start);
 
 		this.see(last, sight);
-		run(start, moves, 0, turns * CHECK, (tick, place) => {
+		run(start, moves, from, to, (tick, place) => {
 			const tile = this.real.tileAt(place);
 
 			if (tick % CHECK === 0 && (tile[0] !== last[0] || tile[1] !== last[1])) {

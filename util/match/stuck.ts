@@ -6,6 +6,7 @@ import type { Unit } from "./units";
 import { isEntry } from "@brianjenkins94/util/env";
 import { TOUCHING } from "./border";
 import { apart } from "./ground";
+import { isThere } from "./history";
 import { leftOf } from "./march";
 import { gap } from "./shape";
 import { FP } from "./simulation";
@@ -20,7 +21,7 @@ const LAST_TILES = 6;
 
 interface Track { "best": number; "bestAt": number; "going": boolean; "sent": string; "tiles": string[] }
 
-// Finds the units a way has failed. It only looks, once a tick, at one side's own.
+// Finds the units a way has failed. It only looks, once a tick, at one side's own, each by its number.
 export class Watcher {
 	private readonly ground: Ground;
 	private readonly kinds: Limits["kinds"];
@@ -39,10 +40,15 @@ export class Watcher {
 
 		this.tick += 1;
 
-		for (const [index, unit] of units.entries()) {
+		const there = units.filter(({ life }) => isThere(life));
+		const going = [
+			...units.entries()
+		].filter(([, { life }]) => isThere(life) && this.kinds[life.kind].size === undefined);
+
+		for (const [index, unit] of going) {
 			const fault = this.follow(index, unit, [
 				...others,
-				...units.filter((each) => each !== unit).map((each) => this.standing(each))
+				...there.filter((each) => each !== unit).map((each) => this.standing(each))
 			]);
 
 			if (fault !== undefined) {
@@ -50,9 +56,9 @@ export class Watcher {
 			}
 		}
 
-		for (const [index, unit] of units.entries()) {
-			for (const [before, other] of units.slice(0, index).entries()) {
-				if (gap(this.standing(unit), this.standing(other)) < -TOUCHING) {
+		for (const [index, unit] of going) {
+			for (const [before, other] of going) {
+				if (before < index && gap(this.standing(unit), this.standing(other)) < -TOUCHING) {
 					found.set(before, "piled up").set(index, "piled up");
 				}
 			}
@@ -61,12 +67,12 @@ export class Watcher {
 		return found;
 	}
 
-	private standing({ body, kind }: Unit, { x, y }: Place = body): Standing {
-		return { "x": x, "y": y, "shape": this.kinds[kind].shape };
+	private standing({ body, life }: Unit, { x, y }: Place = body): Standing {
+		return { "x": x, "y": y, "shape": this.kinds[life.kind].shape };
 	}
 
 	private follow(index: number, unit: Unit, others: Standing[]): Fault | undefined {
-		const { body, cutOff, kind, sent, way } = unit;
+		const { body, cutOff, life, sent, way } = unit;
 		const going = way.length > 0;
 		const left = leftOf(unit);
 		// (a way that's cut off by what it sees is another, and there's only so much to see)
@@ -100,7 +106,7 @@ export class Watcher {
 			track.going = false;
 
 			// (one whose place was taken by another stops beside it, and so does one that finds it can't get there)
-			return stopped && apart(body, sent) > this.wide && others.every((each) => gap(this.standing(unit, sent), each) >= -SLACK * FP) && new Ways(this.ground.fitting(this.kinds[kind].shape)).canReach(body, sent)
+			return stopped && apart(body, sent) > this.wide && others.every((each) => gap(this.standing(unit, sent), each) >= -SLACK * FP) && new Ways(this.ground.fitting(this.kinds[life.kind].shape)).canReach(body, sent)
 				? "stopped short"
 				: undefined;
 		}
@@ -134,9 +140,14 @@ if (isEntry(import.meta)) {
 
 	const at = (column: number, row = 0): Place => ({ "x": (column + 0.5) * 64 * FP, "y": (row + 0.5) * 64 * FP });
 	const walker = (body: Place, to?: Place): Unit => ({
-		"kind": "walker",
+		"life": {
+			"at": 0,
+			"kind": "walker",
+			"x": body.x,
+			"y": body.y
+		},
 		"body": body,
-		"moves": [],
+		"deeds": [],
 		"keys": [],
 		"sent": to,
 		"speed": 120,

@@ -1,0 +1,5 @@
+{
+  "title": "A referee beside the host",
+  "why": "One referee has the whole match, in a worker of its own beside the host's page, and moves to a server as it is if there ever is one (the user, 2026-12-30). So it's reached only by messages, and knows nothing of the page it's beside. Each page still plays its own side, in lockstep (D-4). As a turn ends it tells the referee what its side did, and the referee checks it, tells each side what it sees, and keeps all of it. That's two messages a turn in place of four, with nothing to seal or compare in secret (sight.ts, and the seals in history.ts), which is 165 of the 448 ms a turn takes with 400 a side (F-24's `many`). A cheat is refused as it's done, seen or not, a hit has someone to decide it (F-8), and watching a match, late or after, is asking the referee (F-29, F-30). Until there's a server, whoever hosts can read everything from their own browser, which D-2 was to prevent, so D-2 is decided again with this. A host that leaves takes the referee along, so the next one's starts from what each page kept of its own side.",
+  "parent": "F-3"
+}

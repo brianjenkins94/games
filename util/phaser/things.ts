@@ -1,7 +1,13 @@
 import { addComponent, addEntity, createWorld, query, removeComponent, removeEntity } from "bitecs";
 
-// What a rule can tell a match's units.
-export interface Orders { "send": (things: any[], x: number, y: number, how: { "isNext"?: boolean; "speed"?: number }) => void; "stop": (things: any[]) => void }
+// What a rule can tell a match's units and buildings.
+export interface Orders {
+	"send": (things: any[], x: number, y: number, how: { "isNext"?: boolean; "speed"?: number }) => void;
+	"stop": (things: any[]) => void;
+	"build": (kind: string, x: number, y: number) => boolean;
+	"train": (things: any[], kind: string) => void;
+	"cancel": (things: any[], index?: number) => void;
+}
 
 interface Things {
 	"world": object;
@@ -135,20 +141,10 @@ export function moveTo(thing, x: number, y: number, speed?: number) {
 
 // There once it's been where it's going, and everywhere else it was already told to go next.
 export function thenMoveTo(thing, x: number, y: number) {
-	const sent = [thing].flat();
-
-	if (sent.length > 0) {
-		const { orders } = thingsOfAll(sent);
-
-		if (orders === undefined) {
-			throw new Error("Not yet implemented.");
-		}
-
-		orders.send(sent, x, y, { "isNext": true });
-	}
+	tell(thing, (orders, sent) => { orders.send(sent, x, y, { "isNext": true }); });
 }
 
-export function stop(thing) {
+function tell(thing, order: (orders: Orders, told: any[]) => void) {
 	const told = [thing].flat();
 
 	if (told.length > 0) {
@@ -158,8 +154,33 @@ export function stop(thing) {
 			throw new Error("Not yet implemented.");
 		}
 
-		orders.stop(told);
+		order(orders, told);
 	}
+}
+
+export function stop(thing) {
+	tell(thing, (orders, told) => { orders.stop(told); });
+}
+
+// If there's room for it there.
+export function build(scene, kind: string, x: number, y: number): boolean {
+	const { orders } = thingsOf(scene);
+
+	if (orders === undefined) {
+		throw new Error("Not yet implemented.");
+	}
+
+	return orders.build(kind, x, y);
+}
+
+// After whoever a building was already told to train. They go where it was told to move to.
+export function train(building, kind: string) {
+	tell(building, (orders, told) => { orders.train(told, kind); });
+}
+
+// A building that's going up, or else one it was to train: the last, or the one in this place in its queue.
+export function cancel(building, index?: number) {
+	tell(building, (orders, told) => { orders.cancel(told, index); });
 }
 
 export function carryOutOrders(scene, delta = 0) {

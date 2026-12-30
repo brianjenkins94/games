@@ -236,6 +236,58 @@ test("the right button sends units, with shift there next, and S stops them", as
 	expect(await near(stopped)).toBeLessThan(5);
 });
 
+test("what's built and trained can be called off, by a key or a button", async ({ page }) => {
+	const choice = (says: RegExp | string) => page.locator("#choices").getByRole("button", { "name": says });
+	const site = [800, 300];
+
+	await page.goto(`./?room=${crypto.randomUUID()}`);
+	await expect(says(page)).toContainText("You're blue", SOON);
+	await page.locator("#pause").click();
+
+	await settled(page);
+
+	const lightThere = async () => (await look(page, [site])).light;
+	const before = await lightThere();
+
+	// a barracks is put where the pointer is, and called off as it goes up
+	await page.keyboard.press("b");
+	await expect(choice("Don't build a barracks")).toBeVisible(SOON);
+	await drag(page, site);
+	await expect(choice("Build a barracks")).toBeVisible(SOON);
+	await step(page, 60);
+	await drag(page, site);
+	await expect(choice(/Call off the barracks 2\d% \(Esc\)/u)).toBeVisible(SOON);
+	expect(await lightThere()).not.toEqual(before);
+	await page.keyboard.press("Escape");
+	await expect(choice("Build a barracks")).toBeVisible(SOON);
+	await step(page, 10);
+	await expect.poll(lightThere, SOON).toEqual(before);
+
+	// another there is let go up, and trains the last of the two it's told to, as the first is called off
+	await choice("Build a barracks").click();
+	await drag(page, site);
+	await step(page, 210);
+	await drag(page, site);
+	await choice("Train an archer").click();
+	await choice("Train a knight").click();
+	await expect(choice(/Call off/u)).toHaveCount(2);
+	await step(page, 30);
+	await expect(choice(/Call off the archer \d+%/u)).toBeVisible(SOON);
+	await choice("Call off the archer").click();
+	await expect(choice(/Call off/u)).toHaveText(["Call off the knight 0% (Esc)"]);
+	await step(page, 100);
+	await expect(choice(/Call off/u)).toHaveCount(0);
+
+	// (nothing's left to call off, and what's finished stays, with what it's making, as the page reloads)
+	await page.keyboard.press("Escape");
+	await choice("Train a knight").click();
+	await page.reload();
+	await expect(says(page)).toContainText("You're blue", SOON);
+	await settled(page);
+	await drag(page, site);
+	await expect(choice(/Call off/u)).toHaveText([/^Call off the knight \d+% \(Esc\)$/u]);
+});
+
 test("ground nobody has seen is black, and what was seen is dim", async ({ page }) => {
 	const [never, left, reached] = [
 		[60, 420],
@@ -247,7 +299,11 @@ test("ground nobody has seen is black, and what was seen is dim", async ({ page 
 	await page.goto(`./?room=${crypto.randomUUID()}`);
 	await expect(says(page)).toContainText("You're blue", SOON);
 	await speedOf(page).selectOption("8");
-	await expect.poll(light, SOON).toEqual([0, expect.any(Number), 0]);
+	await expect.poll(light, SOON).toEqual([
+		0,
+		expect.any(Number),
+		0
+	]);
 
 	const [, seen] = await light();
 

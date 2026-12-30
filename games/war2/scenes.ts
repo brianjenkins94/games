@@ -1,10 +1,12 @@
+import type { Unit } from "../../util/match/units";
 import Phaser from "phaser";
+import { isThere } from "../../util/match/history";
 import { kinds, Playing, scenes } from "../../util/match/scenes";
 import { FP, SPEEDS, TICK } from "../../util/match/simulation";
 import { createScene } from "../../util/phaser/scene";
 import { control, showControls } from "./controls";
-import { teams } from "./game";
-import { field } from "./levels/field";
+import { make, teams } from "./game";
+import { buildings, field } from "./levels/field";
 
 // (as long as this at most is made up at once, for a page that was hidden)
 const AT_MOST = 250;
@@ -40,7 +42,30 @@ const played = {
 
 let since = 0;
 let pen;
-let things = [];
+// Each side's by its number, and who it's of.
+const things = teams.map((): { "who": string; "thing": any }[] => []);
+
+function thingOf(scene, side: number, number: number, { life }: Unit) {
+	const { at, kind } = life;
+	const who = isThere(life)
+		? `${kind} ${String(at)}`
+		: "nobody";
+	const before = things[side][number];
+
+	if (before?.who !== who) {
+		before?.thing?.destroy();
+		things[side][number] = {
+			"who": who,
+			"thing": isThere(life)
+				? make(scene, teams[side], DRAWN[kind] ?? kind).setScale(kinds[kind].size === undefined
+						? 2 * kinds[kind].shape.w / FP / wide
+						: 1)
+				: undefined
+		};
+	}
+
+	return things[side][number].thing;
+}
 
 function showStatus() {
 	const faults = [...playing.faults].map(function([key, fault]) {
@@ -54,7 +79,10 @@ function showStatus() {
 }
 
 function preload(scene) {
-	for (const { image, name } of field.tilesets) {
+	for (const [name, image] of [
+		...field.tilesets.map((tileset) => [tileset.name, tileset.image]),
+		...Object.entries(buildings)
+	]) {
 		scene.load.image(name, image);
 	}
 }
@@ -68,12 +96,11 @@ function create(scene) {
 		for (const [column, tile] of [...tiles].entries()) {
 			scene.add.image((column + 0.5) * wide, (row + 0.5) * wide, tile === "#"
 				? "trees"
-				: "grass");
+				: "grass").setDepth(-1);
 		}
 	}
 
-	things = playing.units.map((units, side) => units.map(({ kind }) => scene.add.image(0, 0, `${teams[side]} ${DRAWN[kind]}`).setScale(2 * kinds[kind].shape.w / FP / wide)));
-	pen = scene.add.graphics();
+	pen = scene.add.graphics().setDepth(1);
 	control(played);
 	setInterval(showStatus, 100);
 }
@@ -91,15 +118,23 @@ function update(scene, time: number, delta: number) {
 	pen.clear();
 
 	for (const [side, units] of playing.units.entries()) {
-		for (const [unit, { body, kind }] of units.entries()) {
-			const before = playing.before[side][unit];
+		for (const [unit, each] of units.entries()) {
+			const { body, "life": { kind } } = each;
+			const thing = thingOf(scene, side, unit, each);
+
+			if (thing === undefined) {
+				continue;
+			}
+
+			// (one that's just been made is where it is)
+			const before = playing.before[side][unit] ?? body;
 			// (a tick behind, on the way from the last to this one)
 			const part = played.paused || playing.over
 				? 1
 				: since / TICK;
 			const [x, y] = (["x", "y"] as const).map((axis) => (before[axis] + (body[axis] - before[axis]) * part) / FP);
 
-			things[side][unit].setPosition(x, y);
+			thing.setPosition(x, y).setAlpha(0.35 + 0.65 * Math.floor(playing.progressOf(side, unit)?.part ?? 1));
 
 			const { d, h, w } = kinds[kind].shape;
 			const [across, down] = [d - h, d - w];

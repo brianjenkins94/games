@@ -1,19 +1,42 @@
-import type { Shape } from "./shape";
+import type { Shape, Standing } from "./shape";
 import type { Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
 import { PIECE } from "../phaser/pieces";
-import { nearest, octagon, outside, sum } from "./shape";
+import { Nearby } from "./nearby";
+import { keepsOff, nearest, octagon, outside, sum } from "./shape";
 import { distance, FP } from "./simulation";
 
 // How far into what blocks one may be, in pixels, as every step is rounded: less for a way as it's found than for one
 // that's checked.
-const FOUND = 1;
+export const FOUND = 1;
 const CHECKED = 2;
 
 // How far apart two places are, across and down together.
 export function apart(one: Place, other: Place): number {
 	return Math.abs(one.x - other.x) + Math.abs(one.y - other.y);
 }
+
+// A quarter of a tile in from its ground on every side, with its corners cut as much, so units go close around it.
+export const shapeOfBuilding = (size: number, tile = 64): Shape => octagon((size - 0.5) * tile, (size - 0.5) * tile, tile / 4);
+
+// The ground of a building with its middle there.
+export function tilesUnder({ tile }: Pick<Ground, "tile">, { x, y }: Place, size: number): [number, number][] {
+	const [left, top] = [x, y].map((each) => Math.round(each / (tile * FP) - size / 2));
+
+	return Array.from({ "length": size * size }, (_, index) => [left + index % size, top + Math.floor(index / size)]);
+}
+
+// Where a building that's wanted there would have its middle, as its ground is whole tiles.
+export function siteNear({ across, down, tile }: Pick<Ground, "across" | "down" | "tile">, { x, y }: Place, size: number): Place {
+	const [left, top] = ([
+		[x, across],
+		[y, down]
+	]).map(([each, most]) => Math.min(Math.max(Math.round(each / (tile * FP) - size / 2), 0), most - size));
+
+	return { "x": (left + size / 2) * tile * FP, "y": (top + size / 2) * tile * FP };
+}
+
+export const areOpen = (ground: Ground, tiles: [number, number][]) => tiles.every(([column, row]) => ground.areaAt(column, row) !== 0);
 
 // What can be stood on by one of a shape, by the piece: each open tile has the number of the area it's in, which is what
 // can be reached from it without leaving its piece, and one that can't be stood on has none. What blocks is as wide as
@@ -26,9 +49,15 @@ export class Ground {
 	readonly tile: number;
 
 	private readonly beside = new Map<number, number[]>();
+	private readonly buildings = new Map<string, Standing>();
+	private readonly buildingsNearby = new Nearby<Standing>();
+	// How far the widest of them has reached from its middle.
+	private widest = 0;
 	private readonly fitted = new Map<string, Ground>();
 	private readonly isOpen: (column: number, row: number) => boolean;
+	private readonly isWall: (column: number, row: number) => boolean;
 	private readonly pieces = new Map<number, Uint8Array>();
+	private readonly walls = new Map<number, Uint8Array>();
 	// What blocks, by the tile.
 	private readonly tiles: Ground;
 	// How near the middle of what blocks one can't be.
@@ -45,8 +74,9 @@ export class Ground {
 		this.off = Math.ceil(2 * this.shape.w / (tilewidth * FP)) % 2 === 1
 			? 0.5
 			: 0;
+		this.isWall = blocks;
 		this.isOpen = fits === undefined
-			? (column, row) => !blocks(column, row)
+			? (column, row) => !this.blocksAt(column, row) && !this.isBuiltOn(column, row)
 			: (column, row) => this.canStand(this.middleOf(column, row));
 	}
 
@@ -102,6 +132,40 @@ export class Ground {
 		return area === 0
 			? 0
 			: piece * PIECE * PIECE + area;
+	}
+
+	// Whether there's something there that isn't a building, or it's off the map.
+	private blocksAt(column: number, row: number): boolean {
+		if (column < 0 || row < 0 || column >= this.across || row >= this.down) {
+			return true;
+		}
+
+		const [piece, index] = this.pieceAt(column, row);
+
+		if (!this.walls.has(piece)) {
+			const left = piece % this.piecesAcross * PIECE;
+			const top = Math.floor(piece / this.piecesAcross) * PIECE;
+
+			this.walls.set(piece, Uint8Array.from({ "length": PIECE * PIECE }, function(this: Ground, _, each) {
+				const [x, y] = [left + each % PIECE, top + Math.floor(each / PIECE)];
+
+				return Number(x >= this.across || y >= this.down || this.isWall(x, y));
+			}, this));
+		}
+
+		return this.walls.get(piece)[index] === 1;
+	}
+
+	private isBuiltOn(column: number, row: number): boolean {
+		const middle = this.middleOf(column, row);
+
+		return this.buildingsBy([middle], 0).some(({ shape, x, y }) => outside(shape, middle.x - x, middle.y - y) < 0);
+	}
+
+	private buildingsBy(places: Place[], reach: number): Standing[] {
+		return this.buildings.size === 0
+			? []
+			: this.buildingsNearby.around(places, reach + this.widest);
 	}
 
 	// Which piece a tile is in, and where in it.
@@ -164,13 +228,15 @@ export class Ground {
 			for (let row = this.first(y - room.h); row <= this.last(y + room.h); row += 1) {
 				const middle = tiles.middleOf(column, row);
 
-				if (outside(room, x - middle.x, y - middle.y) < -CHECKED * FP && tiles.areaAt(column, row) === 0) {
+				if (outside(room, x - middle.x, y - middle.y) < -CHECKED * FP && tiles.blocksAt(column, row)) {
 					return false;
 				}
 			}
 		}
 
-		return true;
+		return tiles.buildingsBy([
+			{ "x": x, "y": y }
+		], Math.max(this.shape.w, this.shape.h)).every((each) => outside(sum(this.shape, each.shape), x - each.x, y - each.y) >= -CHECKED * FP);
 	}
 
 	// The nearest open one it can go straight to the middle of: its own, or one beside it for one at the corner of one that
@@ -198,8 +264,47 @@ export class Ground {
 		return tiles.some((tile) => nearest(from, to, this.tiles.middleOf(...tile), this.room) < -FOUND * FP);
 	}
 
-	// These tiles turn out to block. (what's made of the pieces around them is made again when it's next asked for)
+	// Whether a building there is.
+	isCutBy(from: Place, to: Place, building: Standing): boolean {
+		return !keepsOff(from, to, this.shape, [building], FOUND * FP);
+	}
+
+	// (once for each place, as each page that's told of one there may say so again)
+	put(building: Standing) {
+		const { shape, x, y } = building;
+
+		this.widest = Math.max(this.widest, shape.w, shape.h);
+		this.buildings.set(`${String(x)} ${String(y)}`, building);
+		this.buildingsNearby.put(building, building);
+		this.change(this.tilesBy(building));
+	}
+
+	take({ x, y }: Place) {
+		const key = `${String(x)} ${String(y)}`;
+		const building = this.buildings.get(key);
+
+		if (building !== undefined) {
+			this.buildings.delete(key);
+			this.buildingsNearby.remove(building);
+			this.change(this.tilesBy(building));
+		}
+	}
+
+	private tilesBy(building: Standing): [number, number][] {
+		return tilesUnder(this, building, Math.ceil(2 * building.shape.w / (this.tile * FP)));
+	}
+
+	// These tiles turn out to block.
 	learn(tiles: [number, number][]) {
+		for (const tile of tiles) {
+			this.walls.delete(this.pieceAt(...tile)[0]);
+		}
+
+		this.change(tiles);
+	}
+
+	// (what's made of the pieces around them is made again when it's next asked for)
+	private change(tiles: [number, number][]) {
 		const reach = this.tiles === this
 			? 0
 			: Math.ceil(this.room.w / (this.tile * FP)) + 1;
@@ -227,7 +332,7 @@ export class Ground {
 
 		for (const ground of this.fitted.values()) {
 			if (ground !== this) {
-				ground.learn(tiles);
+				ground.change(tiles);
 			}
 		}
 	}
@@ -250,13 +355,13 @@ export class Ground {
 			const [one, other] = [from.y + dy * enters, from.y + dy * leaves];
 
 			for (let row = this.first(Math.min(one, other) - room.h); row <= this.last(Math.max(one, other) + room.h); row += 1) {
-				if (tiles.areaAt(column, row) === 0 && nearest(from, to, tiles.middleOf(column, row), room) < -FOUND * FP) {
+				if (tiles.blocksAt(column, row) && nearest(from, to, tiles.middleOf(column, row), room) < -FOUND * FP) {
 					return false;
 				}
 			}
 		}
 
-		return true;
+		return keepsOff(from, to, this.shape, tiles.buildingsBy([from, to], Math.max(this.shape.w, this.shape.h)), FOUND * FP);
 	}
 
 	tilesAround(column: number, row: number): [number, number][] {
@@ -376,10 +481,26 @@ if (isEntry(import.meta)) {
 		octagon(128, 128, 32),
 		octagon(192, 192, 32)
 	]) {
-		const wood = groundOf(Array.from({ "length": 60 }, (_, row) => Array.from({ "length": 60 }, (__, column) => (Math.abs(Math.sin(column * 127.1 + row * 311.7) * 43758.5) % 1 > 0.85
+		const trees = groundOf(Array.from({ "length": 60 }, (_, row) => Array.from({ "length": 60 }, (__, column) => (Math.abs(Math.sin(column * 127.1 + row * 311.7) * 43758.5) % 1 > 0.85
 			? "#"
-			: ".")).join(""))).fitting(shape);
+			: ".")).join("")));
+		const wood = trees.fitting(shape);
 		let steps = 0;
+
+		// (with buildings wherever there's room for one, beside each other too)
+		for (let row = 1; row < 56; row += 1) {
+			for (let column = 1; column < 56; column += 1) {
+				const size = 2 + (row + column) % 3;
+				const middle = siteNear(trees, trees.middleOf(column, row), size);
+
+				if (areOpen(trees, tilesUnder(trees, middle, size))) {
+					trees.put({
+						...middle,
+						"shape": shapeOfBuilding(size)
+					});
+				}
+			}
+		}
 
 		for (let row = 0; row < 60; row += 1) {
 			for (let column = 0; column < 60; column += 1) {
@@ -392,7 +513,7 @@ if (isEntry(import.meta)) {
 			}
 		}
 
-		assert.ok(steps > 100, String(steps));
+		assert.ok(steps > 20, String(steps));
 
 		// (and on the grid of quarter tiles, which a search up close goes by)
 		const at = (column: number, row: number) => ({ "x": column * 16 * FP, "y": row * 16 * FP });
@@ -412,4 +533,32 @@ if (isEntry(import.meta)) {
 			}
 		}
 	}
+
+	// a building closes its own tiles and no others, is gone around closer than its corners, and is gone once it's taken away
+	const yard = groundOf(Array.from({ "length": 9 }, () => "........."));
+	const barracks = {
+		...siteNear(yard, yard.middleOf(4, 4), 3),
+		"shape": shapeOfBuilding(3)
+	};
+	const closed = () => Array.from({ "length": 81 }, (_, index) => [
+		index % 9,
+		Math.floor(index / 9)
+	] as [number, number]).filter(([column, row]) => yard.areaAt(column, row) === 0);
+
+	assert.deepEqual(closed(), []);
+	yard.put(barracks);
+	assert.deepEqual(closed(), tilesUnder(yard, barracks, 3));
+	assert.equal(yard.canGo(yard.middleOf(2, 4), yard.middleOf(4, 2)), false);
+	assert.equal(yard.canGo(yard.middleOf(2, 3), yard.middleOf(3, 2)), true);
+	assert.equal(yard.canGo(yard.middleOf(2, 0), yard.middleOf(2, 8)), true);
+	yard.take(barracks);
+	assert.deepEqual(closed(), []);
+	assert.equal(yard.canGo(yard.middleOf(2, 4), yard.middleOf(4, 2)), true);
+	// (never off the map)
+	assert.deepEqual(tilesUnder(yard, siteNear(yard, yard.middleOf(8, 0), 2), 2), [
+		[7, 0],
+		[8, 0],
+		[7, 1],
+		[8, 1]
+	]);
 }

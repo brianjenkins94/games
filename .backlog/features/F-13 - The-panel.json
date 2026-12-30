@@ -1,6 +1,6 @@
 {
   "title": "The panel",
-  "why": "What's chosen is shown with its picture, its name and how many there are, what a building is making with how far along it is, how many places it's still to go to (F-23), and its commands are buttons with keys: move, stop, build, train. S stops units already. Escape backs out one step at a time, as from placing a farm to the list of buildings. Pre-cut had all of it, as nine buttons filled in from the game's data (games/war2/src/ui there). Attack and what a side has (F-10) were on it and did nothing.",
+  "why": "What's chosen is shown with its picture, its name and how many there are, what a building is making with how far along it is, how many places it's still to go to (F-23), and its commands are buttons with keys: move, stop, build, train. Building, training and calling off are a row of buttons with keys already, under the field, with how far along each is (war2's choices.ts, from what rules.ts says there is to choose), and S stops units. Escape backs out one step at a time, as from placing a farm to the list of buildings. Pre-cut had all of it, as nine buttons filled in from the game's data (games/war2/src/ui there). Attack and what a side has (F-10) were on it and did nothing.",
   "parent": "F-4",
   "needs": [
     "F-12",

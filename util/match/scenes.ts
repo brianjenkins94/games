@@ -5,9 +5,10 @@ import type { Standing } from "./shape";
 import type { Start } from "./sides";
 import type { Place } from "./simulation";
 import type { Fault } from "./stuck";
+import type { Unit } from "./units";
 import { isEntry } from "@brianjenkins94/util/env";
-import { groundOf } from "./ground";
-import { CHECK } from "./history";
+import { groundOf, shapeOfBuilding, siteNear } from "./ground";
+import { CHECK, isThere } from "./history";
 import { gap, octagon } from "./shape";
 import { OwnSide } from "./sides";
 import { distance, FP, isStill, TICK } from "./simulation";
@@ -15,8 +16,8 @@ import { Watcher } from "./stuck";
 
 type Tile = [column: number, row: number, kind?: string];
 
-// (to stop, if it isn't said where to)
-export interface Order { "at": number; "side"?: number; "units": number[]; "to"?: Tile; "isNext"?: boolean }
+// (to stop, if it isn't said where to, or what to build there, or what to train or call off)
+export interface Order { "at": number; "side"?: number; "units"?: number[]; "to"?: Tile; "isNext"?: boolean; "build"?: string; "train"?: string; "cancel"?: number | "last" }
 
 // Where # blocks, whose units start where, and what they're told when, in ticks.
 export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "orders": Order[]; "ticks": number }
@@ -25,18 +26,36 @@ export const kinds: Limits["kinds"] = {
 	"walker": {
 		"speed": 120,
 		"sight": 4,
-		"shape": octagon(64)
+		"shape": octagon(64),
+		"time": 3
 	},
 	"rider": {
 		"speed": 160,
 		"sight": 5,
-		"shape": octagon(64)
+		"shape": octagon(64),
+		"time": 4
 	},
 	// (two tiles wide, with half of one off its corners)
 	"wagon": {
 		"speed": 80,
 		"sight": 4,
-		"shape": octagon(128, 128, 32)
+		"shape": octagon(128, 128, 32),
+		"time": 5
+	},
+	"farm": {
+		"speed": 0,
+		"sight": 4,
+		"size": 2,
+		"shape": shapeOfBuilding(2),
+		"time": 5
+	},
+	"barracks": {
+		"speed": 0,
+		"sight": 5,
+		"size": 3,
+		"shape": shapeOfBuilding(3),
+		"time": 10,
+		"trains": ["walker", "rider", "wagon"]
 	}
 };
 
@@ -60,10 +79,12 @@ function scattered(column: number, row: number, seed: number) {
 
 // (a wide one stands where tiles meet, at the top left of the one it's put in)
 function standingAt([column, row, kind = "walker"]:Tile, ground: Ground): Standing {
-	const { shape } = kinds[kind];
+	const { shape, size } = kinds[kind];
 
 	return {
-		...ground.fitting(shape).middleOf(column, row),
+		...size === undefined
+			? ground.fitting(shape).middleOf(column, row)
+			: siteNear(ground, ground.middleOf(column, row), size),
 		"shape": shape
 	};
 }
@@ -907,6 +928,238 @@ export const scenes: Scene[] = [
 		],
 		"ticks": 500
 	},
+	// (the second's on the first's ground, so it isn't)
+	{
+		"name": "a farm goes up",
+		"map": rows(16, 12),
+		"sides": [
+			block([1, 3], 8, 4)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"build": "farm",
+				"to": [7, 5]
+			},
+			{
+				"at": 2,
+				"build": "farm",
+				"to": [8, 5]
+			},
+			{
+				"at": 10,
+				"units": every(8),
+				"to": [13, 6]
+			}
+		],
+		"ticks": 400
+	},
+	{
+		"name": "off a building's ground",
+		"map": rows(16, 12),
+		"sides": [
+			block([5, 4], 9, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"build": "barracks",
+				"to": [6, 5]
+			}
+		],
+		"ticks": 300
+	},
+	// one that was going up is called off, and there's another where it was, and one goes through where the next one was
+	{
+		"name": "farms called off",
+		"map": rows(16, 9, (column, row) => column === 8 && row !== 4 && row !== 5),
+		"sides": [
+			[
+				[5, 4],
+				[5, 6]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"build": "farm",
+				"to": [7, 4]
+			},
+			{
+				"at": 40,
+				"units": [2],
+				"cancel": "last"
+			},
+			{
+				"at": 41,
+				"build": "farm",
+				"to": [7, 4]
+			},
+			{
+				"at": 60,
+				"units": [0],
+				"to": [12, 4]
+			},
+			{
+				"at": 100,
+				"units": [2],
+				"cancel": "last"
+			},
+			{
+				"at": 101,
+				"units": [0],
+				"to": [12, 4]
+			}
+		],
+		"ticks": 300
+	},
+	// (of blue's three the second's called off, and of red's three the first, with 30 of its ticks gone, and then the last)
+	{
+		"name": "trained, and sent to a rally point",
+		"map": rows(24, 24),
+		"sides": [
+			[
+				[3, 3, "barracks"]
+			],
+			[
+				[16, 16, "barracks"]
+			]
+		],
+		"orders": [
+			...every(3).map((each): Order => ({
+				"at": 1,
+				"units": [0],
+				"train": each === 1
+					? "rider"
+					: "walker"
+			})),
+			...every(3).map((): Order => ({
+				"at": 1,
+				"side": 1,
+				"units": [0],
+				"train": "walker"
+			})),
+			{
+				"at": 2,
+				"units": [0],
+				"to": [12, 3]
+			},
+			{
+				"at": 6,
+				"units": [0],
+				"cancel": 1
+			},
+			{
+				"at": 31,
+				"side": 1,
+				"units": [0],
+				"cancel": 0
+			},
+			{
+				"at": 32,
+				"side": 1,
+				"units": [0],
+				"cancel": "last"
+			}
+		],
+		"ticks": 300
+	},
+	// (there's room for one beside it, in a wood, until that one goes)
+	{
+		"name": "no room to come out",
+		"map": rows(20, 12, (column, row) => !(column >= 5 && column < 8 && row >= 4 && row < 7) && !(row === 5 && column >= 8)),
+		"sides": [
+			[
+				[6, 5, "barracks"]
+			]
+		],
+		"orders": [
+			...every(5).map((): Order => ({
+				"at": 1,
+				"units": [0],
+				"train": "walker"
+			})),
+			{
+				"at": 400,
+				"units": [1, 2, 3],
+				"to": [16, 5]
+			}
+		],
+		"ticks": 700
+	},
+	// (they begin on one place at once, so neither has it, and then red has it first)
+	{
+		"name": "two sides build on one place",
+		"map": rows(20, 12),
+		"sides": [
+			[
+				[7, 5]
+			],
+			[
+				[13, 5]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"build": "farm",
+				"to": [10, 5]
+			},
+			{
+				"at": 1,
+				"side": 1,
+				"build": "farm",
+				"to": [10, 6]
+			},
+			{
+				"at": 21,
+				"side": 1,
+				"build": "farm",
+				"to": [10, 5]
+			},
+			{
+				"at": 41,
+				"build": "farm",
+				"to": [9, 5]
+			}
+		],
+		"ticks": 200
+	},
+	// one that's on its way through another's ground as it's marked out, and one that only finds out as it comes up to it
+	{
+		"name": "through where another's go up",
+		"map": rows(30, 11, (column, row) => column === 20 && (row < 3 || row > 7)),
+		"sides": [
+			[
+				[1, 5],
+				[1, 4]
+			],
+			[
+				[9, 2],
+				[23, 5]
+			]
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": [0, 1],
+				"to": [26, 5]
+			},
+			{
+				"at": 46,
+				"side": 1,
+				"build": "farm",
+				"to": [8, 5]
+			},
+			{
+				"at": 1,
+				"side": 1,
+				"build": "barracks",
+				"to": [21, 5]
+			}
+		],
+		"ticks": 700
+	},
 	anywhere(1),
 	anywhere(2),
 	anywhere(3),
@@ -929,8 +1182,16 @@ function startsOf({ sides }: Scene, ground: Ground): Start[][] {
 	}));
 }
 
-function tell(side: OwnSide, { isNext, to, units }: Order, ground: Ground) {
-	if (to === undefined) {
+function tell(side: OwnSide, { build, cancel, isNext, to, train, units }: Order, ground: Ground) {
+	if (build !== undefined) {
+		side.build(build, ground.middleOf(to[0], to[1]));
+	} else if (train !== undefined) {
+		side.train(units, train);
+	} else if (cancel !== undefined) {
+		side.cancel(units, cancel === "last"
+			? undefined
+			: cancel);
+	} else if (to === undefined) {
 		side.stop(units);
 	} else {
 		side.send(units, ground.middleOf(to[0], to[1]), { "isNext": isNext });
@@ -946,8 +1207,10 @@ export class Playing {
 
 	private readonly limits: Limits;
 	private readonly watchers: Watcher[];
-	private places: Place[][];
+	private places: (Place | undefined)[][];
 	private sides: OwnSide[];
+	// Each side's buildings that another has seen, as it would remember them.
+	private readonly remembered: Map<string, Near>[];
 
 	constructor(scene: Scene) {
 		this.scene = scene;
@@ -956,14 +1219,20 @@ export class Playing {
 		this.sides = startsOf(scene, this.ground).map((starts) => new OwnSide(starts, this.limits));
 		this.places = this.sides.map((side) => side.places());
 		this.watchers = scene.sides.map(() => new Watcher(this.limits));
+		this.remembered = scene.sides.map(() => new Map());
 	}
 
+	// (each side's by their numbers, those that are gone too)
 	get units() {
 		return this.sides.map((side) => side.state.units);
 	}
 
+	progressOf(side: number, number: number) {
+		return this.sides[side].progressOf(number);
+	}
+
 	// Where each was a tick ago.
-	get before(): Place[][] {
+	get before(): (Place | undefined)[][] {
 		return this.places;
 	}
 
@@ -977,7 +1246,7 @@ export class Playing {
 			const seen = this.sides.map((_, index) => this.inSightOf(index));
 
 			for (const [index, side] of this.sides.entries()) {
-				side.startTurn(seen[index]);
+				side.startTurn(seen[index], this.remember(index, seen[index]));
 			}
 		}
 
@@ -1006,6 +1275,24 @@ export class Playing {
 		this.sides = this.sides.map((side, index) => new OwnSide(starts[index], this.limits, JSON.parse(JSON.stringify(side.state))));
 	}
 
+	private remember(index: number, seen: Near[]): Near[] {
+		const known = this.remembered[index];
+
+		for (const [key, building] of known) {
+			if (sees(this.sides[index], building, this.ground)) {
+				known.delete(key);
+			}
+		}
+
+		for (const building of seen.filter(({ site }) => site?.up !== undefined)) {
+			known.set(`${String(building.x)} ${String(building.y)}`, building);
+		}
+
+		return [
+			...known.values()
+		];
+	}
+
 	private inSightOf(index: number): Near[] {
 		return this.sides.filter((_, side) => side !== index).flatMap((side) => side.near()).filter((unit) => sees(this.sides[index], unit, this.ground));
 	}
@@ -1024,6 +1311,7 @@ function sees(side: OwnSide, place: Place, ground: Ground): boolean {
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 	const { apart } = await import("./ground");
+	const { livesOf } = await import("./history");
 	const { TOUCHING } = await import("./border");
 	const { OtherSide } = await import("./sides");
 	const { run } = await import("./simulation");
@@ -1034,8 +1322,8 @@ if (isEntry(import.meta)) {
 		const playing = new Playing(scene);
 		const { ground } = playing;
 		const quarter = ground.tile * FP / 4;
-		const starts = playing.units.flat().map(({ body }) => body);
-		const been: string[][] = [];
+		const starts = playing.units.map((units) => units.map(({ life }) => life));
+		const been: string[][][] = [];
 		let nearest = Infinity;
 		let arrived = 0;
 
@@ -1043,17 +1331,23 @@ if (isEntry(import.meta)) {
 			playing.step();
 
 			const units = playing.units.flat();
+			const there = [
+				...units.entries()
+			].filter(([, { life }]) => isThere(life));
 
-			for (const [index, { body, kind, way }] of units.entries()) {
-				const { shape } = kinds[kind];
+			for (const [index, { body, life }] of there) {
+				const { shape, size } = kinds[life.kind];
 
-				assert.ok(ground.fitting(shape).canStand(body), `${name}: ${String(index)} stood in something at ${String(playing.tick)}`);
+				assert.ok(size !== undefined || ground.fitting(shape).canStand(body), `${name}: ${String(index)} stood in something at ${String(playing.tick)}`);
 
-				for (const other of units.slice(0, index)) {
-					const between = gap({ ...body, "shape": shape }, { ...other.body, "shape": kinds[other.kind].shape });
+				for (const [before, { "body": place, "life": other }] of there) {
+					// (one may stand on a building's ground until it goes up)
+					if (before < index && [life, other].every((each) => kinds[each.kind].size === undefined || each.up !== undefined)) {
+						const between = gap({ ...body, "shape": shape }, { ...place, "shape": kinds[other.kind].shape });
 
-					nearest = Math.min(nearest, between);
-					assert.ok(between >= -TOUCHING, `${name}: ${String(index)} is on top of another at ${String(playing.tick)}`);
+						nearest = Math.min(nearest, between);
+						assert.ok(between >= -TOUCHING, `${name}: ${String(index)} is on top of ${String(before)} at ${String(playing.tick)}`);
+					}
 				}
 			}
 
@@ -1061,27 +1355,32 @@ if (isEntry(import.meta)) {
 				arrived = playing.tick;
 			}
 
-			been.push(units.map(({ body }) => `${String(body.x)} ${String(body.y)}`));
+			been.push(playing.units.map((side) => side.map(({ body }) => `${String(body.x)} ${String(body.y)}`)));
 
 			if (playing.tick % reloadEvery === 0) {
 				playing.reload();
 			}
 		}
 
-		for (const [index, { body, moves, way }] of playing.units.flat().entries()) {
-			assert.ok(way.length === 0 || standoffs.has(name), `${name}: ${String(index)} never got anywhere`);
-			assert.ok(way.length > 0 || (body.x % quarter === 0 && body.y % quarter === 0), `${name}: ${String(index)} is off the grid`);
+		for (const [side, units] of playing.units.entries()) {
+			for (const [index, { body, deeds, way }] of units.entries()) {
+				assert.ok(way.length === 0 || standoffs.has(name), `${name}: ${String(index)} never got anywhere`);
+				assert.ok(way.length > 0 || (body.x % quarter === 0 && body.y % quarter === 0), `${name}: ${String(index)} is off the grid`);
 
-			// what it did is its moves and nothing else, as whoever checks it has only them
-			run(starts[index], moves, 0, ticks, function(tick, { x, y }) {
-				assert.equal(`${String(x)} ${String(y)}`, been[tick - 1][index], `${name}: ${String(index)} moved some other way at ${String(tick)}`);
-			});
+				// what it did is its moves and nothing else, as whoever checks it has only them
+				for (const { life, moves } of livesOf(deeds, starts[side][index])) {
+					run(life, moves, life.at, (life.gone ?? ticks + 1) - 1, function(tick, { x, y }) {
+						assert.equal(`${String(x)} ${String(y)}`, been[tick - 1][side][index], `${name}: ${String(index)} moved some other way at ${String(tick)}`);
+					});
+				}
+			}
 		}
 
 		return {
 			"arrived": arrived,
-			"offTiles": playing.units.flat().filter(({ way }) => way.length === 0).map(({ body, kind }) => {
-				const fits = ground.fitting(kinds[kind].shape);
+			"units": playing.units,
+			"offTiles": playing.units.flat().filter(({ life, way }) => way.length === 0 && kinds[life.kind].size === undefined).map(({ body, life }) => {
+				const fits = ground.fitting(kinds[life.kind].shape);
 				const middle = fits.middleOf(...fits.tileAt(body));
 
 				return [body.x - middle.x, body.y - middle.y].map((off) => off / quarter).join(" ");
@@ -1096,7 +1395,55 @@ if (isEntry(import.meta)) {
 
 	// What each comes to besides, and what's known to go wrong in it: two groups of one side that meet in a gap are held
 	// up for a while, those of one crowd wait for each other, and a wide one waits in a wood.
+	const thereIn = (units: Unit[]) => units.filter(({ life }) => isThere(life)).map(({ life }) => life.kind);
+	const isOff = ({ body, life }: Unit, site: Unit) => gap({ ...body, "shape": kinds[life.kind].shape }, { ...site.body, "shape": kinds[site.life.kind].shape }) >= 0;
 	const expected: Record<string, (played: ReturnType<typeof play>) => void> = {
+		"a farm goes up": function({ "units": [side] }) {
+			assert.deepEqual(thereIn(side).filter((kind) => kind === "farm"), ["farm"]);
+			assert.ok(side[8].life.up < 20, String(side[8].life.up));
+			assert.ok(side.slice(0, 8).every(({ body }) => body.x > 9 * 64 * FP));
+		},
+		"off a building's ground": function({ "units": [side] }) {
+			assert.ok(side[9].life.up < 60, String(side[9].life.up));
+			assert.ok(side.slice(0, 9).every((unit) => isOff(unit, side[9])));
+			// (none any further than it needs to)
+			assert.ok(side.slice(0, 9).every(({ body }) => distance(body.x - side[9].body.x, body.y - side[9].body.y) < 3.5 * 64 * FP));
+		},
+		"farms called off": function({ arrived, "units": [side] }) {
+			assert.deepEqual(thereIn(side), ["walker", "walker"]);
+			assert.deepEqual(livesOf(side[2].deeds).map(({ life }) => life.gone), [40, 100]);
+			// (it couldn't get by until the second was gone)
+			assert.ok(arrived > 100 + 5 * 64 / 6 && side[0].body.x > 12 * 64 * FP, String(arrived));
+		},
+		"trained, and sent to a rally point": function({ tiles, "units": [blue, red] }) {
+			assert.deepEqual([blue, red].map((side) => side.slice(1).map(({ life }) => [life.kind, life.at])), [
+				[
+					["walker", 60],
+					["walker", 120]
+				],
+				[
+					["walker", 90]
+				]
+			]);
+			assert.deepEqual(tiles.slice(1, 3).sort(), ["12 2", "12 3"]);
+			// (with no rally point it stays where it came out)
+			assert.equal(red[1].deeds.length, 1);
+		},
+		"no room to come out": function({ "units": [side] }) {
+			assert.deepEqual(side.slice(1).map(({ life }) => life.at < 400), [true, true, true, false, false]);
+			assert.deepEqual(side[0].training.queue, []);
+		},
+		"two sides build on one place": function({ "units": [blue, red] }) {
+			assert.deepEqual([blue, red].map(thereIn), [
+				["walker"],
+				["walker", "farm"]
+			]);
+		},
+		"through where another's go up": function({ "units": [blue, red] }) {
+			assert.deepEqual(thereIn(red), ["walker", "walker", "barracks", "farm"]);
+			assert.ok(red.slice(2).every(({ life }) => life.up !== undefined));
+			assert.ok(blue.every(({ body }) => body.x > 23 * 64 * FP));
+		},
 		"across the open": function({ nearest, tiles }) {
 			assert.deepEqual(tiles, block([19, 7], 9, 3).map((tile) => tile.join(" ")));
 			assert.ok(nearest >= -1, String(nearest));
@@ -1158,6 +1505,8 @@ if (isEntry(import.meta)) {
 		"a narrow way out to where they're sent": ["no nearer", "to and fro"],
 		// (another side's stood in its place as it came, and has gone since)
 		"anywhere, 4, mixed": ["no nearer", "stopped short"],
+		// (the farm was in its way)
+		"farms called off": ["stopped short"],
 		"two crowds head on": ["no nearer", "to and fro"],
 		"two groups head on": ["no nearer"],
 		"two sides head on": ["no nearer", "stopped short", "to and fro"],
@@ -1183,7 +1532,7 @@ if (isEntry(import.meta)) {
 		const own = starts.map((each) => new OwnSide(each, limits));
 		let time = 0;
 		const seen = [1, 0].map((other, page) => new OtherSide(starts[other], limits, own[page], () => time));
-		const truth: Place[][][] = own.map((side) => [
+		const truth: (Place | undefined)[][][] = own.map((side) => [
 			side.places()
 		]);
 		const posts: { "at": number; "to": number; "topic": string; "message": any }[] = [];
@@ -1227,7 +1576,7 @@ if (isEntry(import.meta)) {
 		const hear = {
 			"look": async (page, look) => { post(1 - page, "sealed", await own[page].answerLook("other", look)); },
 			"sealed": async (page, sealed) => { post(1 - page, "seen", await seen[page].hearSealed(sealed)); },
-			"seen": async (page, each) => { post(1 - page, "shown", await own[page].answerSeen("other", each, starts[1 - page].map(({ kind }) => kind))); },
+			"seen": async (page, each) => { post(1 - page, "shown", await own[page].answerSeen("other", each, seen[page].count)); },
 			"shown": async function(page, shown) {
 				if (await seen[page].hearShown(shown) === undefined) {
 					return;
@@ -1235,19 +1584,20 @@ if (isEntry(import.meta)) {
 
 				assert.equal(seen[page].fault, undefined, `${name}: an honest side is called a cheat at ${String(time / TICK)}`);
 
-				const really = truth[1 - page][shown.check].map(({ x, y }) => ({ "x": x, "y": y }));
+				const really = truth[1 - page][shown.check];
+				const inSight = shown.units.filter(({ unit, isBehind }) => !isBehind && really[unit] !== undefined);
 
 				count.looks += 1;
-				count.shown += shown.units.length;
+				count.shown += inSight.length;
 
-				for (const { unit } of shown.units) {
+				for (const { unit } of inSight) {
 					const { x, y } = seen[page].state.units[unit].body;
 
-					assert.deepEqual({ "x": x, "y": y }, really[unit], `${name}: ${String(unit)} is seen elsewhere than it is at ${String(time / TICK)}`);
+					assert.deepEqual({ "x": x, "y": y }, { "x": really[unit].x, "y": really[unit].y }, `${name}: ${String(unit)} is seen elsewhere than it is at ${String(time / TICK)}`);
 				}
 
 				// all that's in sight and nothing else, late or not
-				assert.deepEqual(shown.units.map(({ unit }) => unit), really.flatMap((place, unit) => (sees(own[page], place, ground)
+				assert.deepEqual(inSight.map(({ unit }) => unit).sort((one, other) => one - other), really.flatMap((place, unit) => (place !== undefined && sees(own[page], place, ground)
 					? [unit]
 					: [])), `${name}: what's in sight at ${String(time / TICK)}`);
 				playTurns(page);
@@ -1264,7 +1614,7 @@ if (isEntry(import.meta)) {
 					}
 				}
 
-				side.playTurn(seen[page].near());
+				side.playTurn(seen[page].near(), seen[page].buildings);
 				truth[page][side.latest] = side.places();
 				assert.ok(Math.abs(side.latest - own[1 - page].latest) <= 1, `${name}: one is more than a turn ahead at ${String(time / TICK)}`);
 			}
@@ -1301,40 +1651,61 @@ if (isEntry(import.meta)) {
 			for (const [page, each] of seen.entries()) {
 				// until it's shown a turn, it's taken to go on as it was
 				for (const [unit, place] of each.places().entries()) {
-					const { x, y } = own[1 - page].places()[unit];
+					const really = own[1 - page].places()[unit];
 
-					assert.ok(place === undefined || apart(place, { "x": x, "y": y }) < ground.tile * FP * 1.5, `${name}: ${String(unit)} is thought to be elsewhere at ${String(tick)}`);
+					assert.ok(place === undefined || really === undefined || apart(place, really) < ground.tile * FP * 1.5, `${name}: ${String(unit)} is thought to be elsewhere at ${String(tick)}`);
 				}
 			}
 		}
 
 		// each page only had what it was shown, and no two were ever in one place
 		const played = Math.min(...own.map(({ latest }) => latest)) * CHECK;
-		const paths = own.map(({ state }, page) => state.units.map(({ kind, moves }, unit) => {
+		const paths = own.flatMap(({ lives }) => lives.flat()).map(({ life, moves }) => {
 			const path: Standing[] = [];
+			const { shape, size } = kinds[life.kind];
+			// (one may stand on a building's ground until it goes up)
+			const from = size === undefined
+				? life.at
+				: Math.max(0, life.up ?? Infinity);
 
-			run(starts[page][unit], moves, 0, played, (_, { x, y }) => { path.push({ "x": x, "y": y, "shape": kinds[kind].shape }); });
+			if (from <= played) {
+				path[from] = { "x": life.x, "y": life.y, "shape": shape };
+				run(life, moves, from, Math.min(played, (life.gone ?? Infinity) - 1), (tick, { x, y }) => { path[tick] = { "x": x, "y": y, "shape": shape }; });
+			}
 
 			return path;
-		}));
+		});
 
-		for (const [index, path] of paths.flat().entries()) {
-			for (const [before, other] of paths.flat().slice(0, index).entries()) {
-				for (const [tick, place] of path.entries()) {
-					assert.ok(gap(place, other[tick]) >= -TOUCHING, `${name}: ${String(before)} and ${String(index)} are in one place at ${String(tick + 1)}`);
-				}
+		for (const [index, path] of paths.entries()) {
+			for (const [before, other] of paths.slice(0, index).entries()) {
+				path.forEach(function(place, tick) {
+					assert.ok(other[tick] === undefined || gap(place, other[tick]) >= -TOUCHING, `${name}: ${String(before)} and ${String(index)} are in one place at ${String(tick)}`);
+				});
 			}
 		}
 
-		return { ...count, "ticks": played };
+		return {
+			...count,
+			"ticks": played,
+			"own": own,
+			"seen": seen
+		};
 	}
 
+	const played = scenes.filter(({ name }) => name.includes(process.env["ONLY"] ?? ""));
 	const met = performance.now();
-	const meetSoon = new Set(["one place for two sides", "two sides past each other, and back", "two sides head on", "two sides head on in the open"]);
+	const meetSoon = new Set([
+		"through where another's go up",
+		"two sides build on one place",
+		"one place for two sides",
+		"two sides past each other, and back",
+		"two sides head on",
+		"two sides head on in the open"
+	]);
 
 	// (not the whole of the long ones: what's in sight is asked in secret, which takes 12 ms a look)
 	// all at once, as they mostly wait for that
-	await Promise.all(scenes.filter(({ name }) => meetSoon.has(name)).map((each) => ({
+	await Promise.all(played.filter(({ name }) => meetSoon.has(name)).map((each) => ({
 		...each,
 		"ticks": Math.min(each.ticks, 350)
 	})).map(async function(scene) {
@@ -1344,7 +1715,7 @@ if (isEntry(import.meta)) {
 		]);
 
 		if (process.env["SHOW"] !== undefined) {
-			console.log(scene.name, JSON.stringify(clean), JSON.stringify(faulty), Math.round(performance.now() - met), "ms");
+			console.log(scene.name, [clean, faulty].map(({ looks, lost, shown, "ticks": played }) => JSON.stringify([looks, shown, lost, played])).join(" "), Math.round(performance.now() - met), "ms");
 		}
 
 		// (nobody waits where nothing's late)
@@ -1356,23 +1727,23 @@ if (isEntry(import.meta)) {
 	const began = performance.now();
 	let ticks = 0;
 
-	for (const scene of scenes) {
+	for (const scene of played) {
 		// (a page that reloads may choose other ways than one that doesn't, and gets there too)
 		for (const reloadEvery of [Infinity, 3 * CHECK]) {
-			const played = play(scene, reloadEvery);
+			const ended = play(scene, reloadEvery);
 
 			ticks += scene.ticks;
-			assert.deepEqual(played.faults.filter((fault) => !known[scene.name]?.includes(fault)), [], scene.name);
-			assert.ok(!goesAround.has(scene.name) || played.nearest >= -5, `${scene.name}: ${String(played.nearest)}`);
+			assert.deepEqual(ended.faults.filter((fault) => !known[scene.name]?.includes(fault)), [], scene.name);
+			assert.ok(!goesAround.has(scene.name) || ended.nearest >= -5, `${scene.name}: ${String(ended.nearest)}`);
 
 			if (scene.orders.length === 1 && scene.sides.flat().length <= 3 && !goesAround.has(scene.name)) {
-				assert.equal(played.tiles[0], scene.orders[0].to.join(" "), scene.name);
+				assert.equal(ended.tiles[0], scene.orders[0].to.join(" "), scene.name);
 			}
 
-			assert.ok(played.offTiles.every((off) => off === (scene.name === "between tiles"
+			assert.ok(ended.offTiles.every((off) => off === (scene.name === "between tiles"
 				? "1 1"
-				: "0 0")), `${scene.name}: they're out of line, ${played.offTiles.join()}`);
-			expected[scene.name]?.(played);
+				: "0 0")), `${scene.name}: they're out of line, ${ended.offTiles.join()}`);
+			expected[scene.name]?.(ended);
 		}
 	}
 

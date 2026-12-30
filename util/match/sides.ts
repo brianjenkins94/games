@@ -1,15 +1,18 @@
 import type { Near } from "./border";
-import type { Key, Known, Limits } from "./history";
+import type { Deed, Key, Known, Life, Limits, Made } from "./history";
 import type { Body, Move, Place } from "./simulation";
 import type { Unit } from "./units";
+import type { Eye, Site } from "./works";
 import { isEntry } from "@brianjenkins94/util/env";
-import { bordersOf, isWithin } from "./border";
+import { bordersOf, isWithin, TOUCHING } from "./border";
 import { eachTileSeen, Explored } from "./explored";
-import { addSeal, CHECK, follow, keyFor, makeKey, seal } from "./history";
+import { addSeal, CHECK, checkOf, finishedAt, follow, isThere, keyFor, lifeAtStart, livesOf, makeKey, named, seal, ticksToMake } from "./history";
 import { March } from "./march";
+import { gap } from "./shape";
 import { makeCover, makeSecret, multiply, pointOf } from "./sight";
-import { distance, FP, isStill, run, SPEEDS, TICK } from "./simulation";
+import { distance, FP, run, SPEEDS, TICK } from "./simulation";
 import { Units } from "./units";
+import { isClear, nearOf, OUT, overlap, tilesOut, Works } from "./works";
 
 // How long an answer may take, in milliseconds.
 const LOOK_AGAIN = 2000;
@@ -17,7 +20,16 @@ const LOOK_AGAIN = 2000;
 const MADE_UP = 20;
 // How many checks one message seals, for one who joins a match long begun.
 const AT_ONCE = 200;
+
+// How far up a building is, from 0 up to 1, and what it's making, the first of them so far along.
+export interface Progress { "part": number; "queue"?: string[]; "made"?: number; "rally"?: Place }
+
 const PADDED_TO = 64;
+// How many a side has isn't said: its numbers are sealed and asked about with some that nobody has, 16 in all, or twice as
+// many, and so on.
+const FEWEST = 16;
+// (and as many as this, at most)
+const MOST_NUMBERS = 1024;
 
 // The four that cross for each check, a look first. Each says which look it's of, or what's shown for one could be taken
 // for another's.
@@ -27,17 +39,16 @@ export interface Sealed { "look": string; "check": number; "first": number; "lat
 
 export interface Seen { "look": string; "check": number; "asked": string[]; "lit": string[] }
 
-export interface Shown { "look": string; "check": number; "units": { "unit": number; "moves": Move[]; "keys": Key[] }[] }
+// One that isn't in sight is told of for one that is, which it made.
+export interface Shown { "look": string; "check": number; "units": { "unit": number; "deeds": Deed[]; "keys": Key[]; "isBehind"?: boolean }[] }
 
-// (its units as each of the last two turns ended, by its check)
-export interface OwnState { "tick": number; "units": Unit[]; "ended": [check: number, units: Near[]][] }
+// (its units as each of the last two turns ended, by its check, and the keys of numbers nobody has had)
+export interface OwnState { "tick": number; "units": Unit[]; "ended": [check: number, units: (Near | null)[]][]; "spare": string[] }
 
 export interface OtherState { "heardAt": number; "have": number; "units": Known[] }
 
 // Where one was when the match began, and what it is, which everyone knows.
 export interface Start extends Place { "kind": string }
-
-interface Eye extends Place { "sight": number }
 
 function inSight(eye: Eye, place: Place, { ground }: Limits): boolean {
 	const [eyeColumn, eyeRow] = ground.tileAt(eye);
@@ -56,7 +67,9 @@ function tilesSeen(eyes: Eye[], { ground }: Limits): string[] {
 	return [...seen];
 }
 
-const mostTilesSeen = (kinds: string[], limits: Limits) => kinds.reduce((sum, kind) => sum + (2 * limits.kinds[kind].sight + 1) ** 2, PADDED_TO);
+const mostTilesSeen = (count: number, { kinds }: Limits) => count * Math.max(...Object.values(kinds).map(({ sight }) => (2 * sight + 1) ** 2)) + PADDED_TO;
+
+const padded = (count: number) => Math.max(FEWEST, 2 ** Math.ceil(Math.log2(Math.max(1, count))));
 
 // This player's units: only this page has where they are. It plays a turn at once, when what's drawn has caught up with the
 // last, so there's a turn's time to be shown what the others have in sight.
@@ -68,43 +81,54 @@ export class OwnSide {
 	private readonly explored: Explored;
 	private readonly limits: Limits;
 	private readonly march: March;
+	private readonly spare: string[];
+	private readonly starts: Life[];
 	private readonly units: Units;
-	private readonly ended: Map<number, Near[]>;
+	private readonly works: Works;
+	private readonly ended: Map<number, (Near | undefined)[]>;
 	private inSight: { "tick": number; "tiles": Set<string> } | undefined;
 	private sealedTo = 0;
 	private tick = 0;
 	// What time it should be, in ticks, and where its units were at each of the last turn's.
 	private time: number;
-	private trail: Place[][];
+	private trail: (Place | undefined)[][];
 
 	constructor(starts: Start[], limits: Limits, state?: OwnState) {
 		this.limits = limits;
 		this.tick = state?.tick ?? 0;
-		this.units = new Units(state?.units ?? starts.map(({ kind, ...start }) => ({
-			"kind": kind,
-			"body": start,
-			"moves": [],
+		this.spare = state?.spare ?? [];
+		this.starts = starts.map((start) => lifeAtStart(start, limits.kinds));
+		this.units = new Units(state?.units ?? this.starts.map((life, number) => ({
+			"life": { ...life },
+			"body": { "x": life.x, "y": life.y },
+			"deeds": [],
 			"keys": [
 				{
 					"from": 1,
-					"key": makeKey()
+					"key": this.spareKey(number)
 				}
 			],
 			"way": [],
 			"speed": 0
-		})));
+		})), limits.kinds);
 		this.explored = new Explored(limits.ground);
 
-		for (const [unit, { kind, moves }] of this.units.records().entries()) {
-			this.explored.seeAlong(starts[unit], moves, this.latest, limits.kinds[kind].sight);
+		for (const { life, moves } of this.lives.flat()) {
+			this.explored.seeAlong(life, moves, life.at, life.gone ?? this.tick, limits.kinds[life.kind].sight);
 		}
 
-		this.march = new March({ ...limits, "ground": this.explored.ground }, this.units);
+		const known = { ...limits, "ground": this.explored.ground };
+
+		this.march = new March(known, this.units);
+		this.works = new Works(known, this.units, this.march, (column, row) => this.seenAt(column, row) === "now", (number) => this.spareKey(number));
 		this.sealedTo = this.latest;
-		this.ended = new Map(state?.ended ?? [
+		this.ended = new Map(state?.ended.map(([check, units]) => [
+			check,
+			units.map((unit) => unit ?? undefined)
+		]) ?? [
 			[
 				0,
-				this.near()
+				this.byNumber()
 			]
 		]);
 		this.time = this.tick;
@@ -117,8 +141,22 @@ export class OwnSide {
 		return {
 			"tick": this.tick,
 			"units": this.units.records(),
-			"ended": [...this.ended]
+			"ended": [...this.ended].map(([check, units]) => [
+				check,
+				units.map((unit) => unit ?? null)
+			]),
+			"spare": this.spare
 		};
+	}
+
+	// Everyone who has been in each number, and where they went.
+	get lives(): ReturnType<typeof livesOf>[] {
+		return this.units.records().map(({ deeds }, number) => livesOf(deeds, this.starts[number]));
+	}
+
+	// What's to be marked out as the next turn ends.
+	get marks(): Site[] {
+		return this.works.marks;
 	}
 
 	// The last turn it has played.
@@ -149,7 +187,9 @@ export class OwnSide {
 		this.time = this.drawnAt;
 	}
 
-	startTurn(others: Near[] = []) {
+	// With who's in sight of the others', and their buildings that have been.
+	startTurn(others: Near[] = [], buildings: Near[] = others.filter(({ site }) => site?.up !== undefined)) {
+		this.works.startTurn(this.tick + 1, others, buildings, this.eyes());
 		this.march.startTurn(others);
 	}
 
@@ -166,8 +206,8 @@ export class OwnSide {
 		}
 	}
 
-	playTurn(others: Near[] = []) {
-		this.startTurn(others);
+	playTurn(others?: Near[], buildings?: Near[]) {
+		this.startTurn(others, buildings);
 
 		for (let tick = 0; tick < CHECK; tick += 1) {
 			this.step();
@@ -180,7 +220,7 @@ export class OwnSide {
 			const { x, y, move } = this.units.bodyOf(unit);
 
 			if (move !== undefined) {
-				this.units.history.moves[unit].push({
+				this.units.history.deeds[unit].push({
 					"at": this.tick + 1,
 					"x": x,
 					"y": y,
@@ -199,48 +239,132 @@ export class OwnSide {
 	}
 
 	// (at their kinds' speeds, if it isn't said)
+	//
+	// A building sends those it makes there.
 	send(units: number[], place: Place, how: { "isNext"?: boolean; "speed"?: number } = {}) {
-		this.march.send(units.map((unit) => this.units.entities[unit]), place, how);
+		const { buildings, entities, numbered, training } = this.units;
+		const sent = units.map((unit) => numbered[unit]);
+
+		for (const building of sent.filter((each) => buildings.includes(each))) {
+			training[building].rally = place;
+		}
+
+		this.march.send(sent.filter((each) => entities.includes(each)), place, how);
 	}
 
 	stop(units: number[]) {
-		this.march.stop(units.map((unit) => this.units.entities[unit]));
+		this.march.stop(units.map((unit) => this.units.numbered[unit]).filter((each) => this.units.entities.includes(each)));
+	}
+
+	siteAt(kind: string, place: Place) {
+		return this.works.siteAt(kind, place);
+	}
+
+	build(kind: string, place: Place): boolean {
+		return this.works.build(kind, place);
+	}
+
+	train(buildings: number[], kind: string) {
+		for (const building of this.buildingsOf(buildings)) {
+			this.works.train(building, kind, this.tick);
+		}
+	}
+
+	cancel(buildings: number[], index?: number) {
+		for (const building of this.buildingsOf(buildings)) {
+			this.works.cancel(building, this.tick, index);
+		}
+	}
+
+	private buildingsOf(numbers: number[]): number[] {
+		return numbers.map((number) => this.units.numbered[number]).filter((each) => this.units.buildings.includes(each));
+	}
+
+	// How far along each is, from 0 up to 1, with what it's making and how far along that is.
+	progressOf(number: number): Progress | undefined {
+		const entity = this.units.numbered[number];
+
+		if (!this.units.buildings.includes(entity)) {
+			return undefined;
+		}
+
+		const { kinds } = this.limits;
+		const { queue, rally, spent } = this.units.training[entity];
+
+		return {
+			"part": partOf(this.units.life[entity], this.limits, this.drawnAt),
+			"queue": queue,
+			"made": queue.length === 0
+				? 0
+				: spent / Math.max(1, ticksToMake(kinds[queue[0]])),
+			"rally": rally
+		};
+	}
+
+	// Whoever's there now, by number, and when they were made, as another may have the number after them.
+	whoIs(number: number): { "at": number; "kind": string } | undefined {
+		const life = this.units.life[this.units.numbered[number]];
+
+		return isThere(life)
+			? { "at": life.at, "kind": life.kind }
+			: undefined;
 	}
 
 	near(): Near[] {
-		return this.units.entities.map((unit) => {
-			const { shape, speed } = this.limits.kinds[this.units.kind[unit]];
+		return this.byNumber().filter((unit) => unit !== undefined);
+	}
 
-			return { ...this.units.bodyOf(unit), "shape": shape, "speed": speed };
-		});
+	private byNumber(): (Near | undefined)[] {
+		return this.units.numbered.map((entity) => (isThere(this.units.life[entity])
+			? this.works.near(entity)
+			: undefined));
 	}
 
 	nearAt(check: number): Near[] {
-		return this.ended.get(check) ?? [];
+		return (this.ended.get(check) ?? []).filter((unit) => unit !== undefined);
 	}
 
-	places(): Place[] {
-		return this.units.entities.map((unit) => this.units.placeOf(unit));
+	// Where each is, by its number.
+	places(): (Place | undefined)[] {
+		return this.units.numbered.map((entity) => (isThere(this.units.life[entity])
+			? this.units.placeOf(entity)
+			: undefined));
 	}
 
 	eyes(): Eye[] {
-		return this.units.entities.map((unit) => ({ ...this.units.placeOf(unit), "sight": this.limits.kinds[this.units.kind[unit]].sight }));
+		return [
+			...this.units.entities,
+			...this.units.buildings
+		].map((unit) => ({
+			...this.units.placeOf(unit),
+			"sight": this.limits.kinds[this.units.kind[unit]].sight
+		}));
 	}
 
-	drawn(): Place[] {
+	drawn(): (Place | undefined)[] {
 		const at = Math.max(0, this.trail.length - 1 - (this.tick - this.drawnAt));
 		const [from, to] = [
 			Math.floor(at),
 			Math.ceil(at)
 		].map((index) => this.trail[index]);
 
-		return from.map(({ x, y }, unit) => ({ "x": x + (to[unit].x - x) * (at % 1), "y": y + (to[unit].y - y) * (at % 1) }));
+		// (one that's just come to be is where it is)
+		return to.map(function(there, unit) {
+			const { x, y } = from[unit] ?? there ?? {};
+
+			return there === undefined
+				? undefined
+				: { "x": x + (there.x - x) * (at % 1), "y": y + (there.y - y) * (at % 1) };
+		});
 	}
 
 	// Whether it sees a tile, or has before.
 	seenAt(column: number, row: number): "before" | "now" | undefined {
 		if (this.inSight?.tick !== this.tick) {
-			this.inSight = { "tick": this.tick, "tiles": new Set(tilesSeen(this.eyes(), this.limits)) };
+			this.inSight = {
+				"tick": this.tick,
+				"tiles": new Set(tilesSeen(this.eyes(), this.limits))
+			};
 		}
 
 		return this.inSight.tiles.has(`${String(column)} ${String(row)}`)
@@ -254,7 +378,7 @@ export class OwnSide {
 		const { check, have, known, look } = asked;
 
 		// (what's sealed next goes by it, so one that makes no sense would spoil it, and one that comes twice has its answer)
-		if (!Number.isSafeInteger(check) || !Number.isSafeInteger(have) || have < 0 || known?.length !== this.units.entities.length || this.asking.get(who)?.look === look) {
+		if (!Number.isSafeInteger(check) || !Number.isSafeInteger(have) || have < 0 || !Array.isArray(known) || known.length > padded(this.units.numbered.length) || this.asking.get(who)?.look === look) {
 			return undefined;
 		}
 
@@ -268,14 +392,21 @@ export class OwnSide {
 
 		const last = Math.min(check, have + AT_ONCE);
 		// (before anything's waited for, as they go on moving. None, for one so far behind that they went on without it)
-		const tiles = this.ended.get(check)?.map((unit) => this.limits.ground.tileAt(unit).join(" "));
+		const tiles = this.tilesAt(check, who, known);
 		const seals: string[][] = [];
-		const { keys, moves } = this.units.history;
+		const { deeds, keys } = this.units.history;
+		const { numbered } = this.units;
+		// (as they were, as another may come to have a number meanwhile)
+		const entities = [...numbered];
 
 		this.sealedTo = Math.max(this.sealedTo, last);
 
 		for (let each = have + 1; each <= last; each += 1) {
-			seals.push(await Promise.all(this.units.entities.map(async (unit) => seal(keyFor(keys[unit], each), each, moves[unit]))));
+			const count = padded(this.countAt(each));
+
+			seals.push(await Promise.all(Array.from({ "length": count }, async (_, number) => (entities[number] === undefined
+				? seal(this.spareKey(number), each, [])
+				: seal(keyFor(keys[entities[number]], each), each, deeds[entities[number]])))));
 		}
 
 		const answer = {
@@ -302,10 +433,11 @@ export class OwnSide {
 		return { ...answer, "asked": await multiply(cover, await Promise.all(tiles.map(pointOf))) };
 	}
 
-	async answerSeen(who: string, { check, asked, lit, look }: Seen, eyes: string[]): Promise<Shown | undefined> {
+	// (`count` is how many numbers the other side has, nobody's among them)
+	async answerSeen(who: string, { check, asked, lit, look }: Seen, count: number): Promise<Shown | undefined> {
 		const asking = this.asking.get(who);
 
-		if (asking === undefined || asking.look !== look || asking.check !== check || asked.length !== this.units.entities.length || lit.length > mostTilesSeen(eyes, this.limits)) {
+		if (asking === undefined || asking.look !== look || asking.check !== check || asked.length !== padded(this.countAt(check)) || lit.length > mostTilesSeen(count, this.limits)) {
 			return undefined;
 		}
 
@@ -315,39 +447,93 @@ export class OwnSide {
 		const uncovered = await multiply(asking.uncover, asked);
 		const shown: Shown = { "look": look, "check": check, "units": [] };
 
-		for (const [unit, entity] of this.units.entities.entries()) {
-			if (both.has(uncovered[unit])) {
-				const known = asking.known[unit];
-				const keys = this.units.history.keys[entity];
-				const moves = this.units.history.moves[entity];
+		const { history, life, numbered, seenBy } = this.units;
+		const seen = numbered.map((_, number) => number).filter((number) => both.has(uncovered[number]));
+		const isTold = (number: number, at: number) => (asking.known[number] ?? 0) >= checkOf(at);
+		// Whoever made one that's new to them is shown to have been there.
+		const behind = seen.map((number) => life[numbered[number]]).filter(({ by, at }) => by !== undefined && !isTold(by, at)).map(({ by }) => by);
 
-				shown.units.push({
-					"unit": unit,
-					"moves": moves.filter(({ at }) => at > known * CHECK && at <= check * CHECK),
-					"keys": keys.filter(({ from }, index) => from <= check && (keys[index + 1]?.from ?? Infinity) > known + 1)
-				});
+		for (const number of new Set([
+			...behind,
+			...seen
+		])) {
+			const entity = numbered[number];
+			const known = asking.known[number] ?? 0;
+			const keys = history.keys[entity];
 
-				// What it does from here on is sealed with a key it hasn't given.
-				keys.push({
-					"from": Math.max(check, this.sealedTo) + 1,
-					"key": makeKey()
-				});
+			shown.units.push({
+				"unit": number,
+				"deeds": history.deeds[entity].filter(({ at }) => at > known * CHECK && at <= check * CHECK),
+				"keys": keys.filter(({ from }, index) => from <= check && (keys[index + 1]?.from ?? Infinity) > known + 1),
+				"isBehind": !seen.includes(number)
+			});
+
+			// What it does from here on is sealed with a key it hasn't given.
+			keys.push({
+				"from": Math.max(check, this.sealedTo) + 1,
+				"key": makeKey()
+			});
+
+			if (!seenBy[entity].includes(who)) {
+				seenBy[entity].push(who);
 			}
 		}
 
 		return shown;
 	}
 
+	// The tile each number was in as a turn ended. One that's gone is where it was, for whoever was shown it and hasn't been
+	// told, and nobody's is nowhere.
+	private tilesAt(check: number, who: string, known: number[]): string[] | undefined {
+		const { life, numbered, seenBy } = this.units;
+		const ended = this.ended.get(check);
+
+		for (const [number, entity] of numbered.entries()) {
+			if (life[entity].gone <= (known[number] ?? 0) * CHECK) {
+				seenBy[entity] = seenBy[entity].filter((each) => each !== who);
+			}
+		}
+
+		return ended === undefined
+			? undefined
+			: Array.from({
+					"length": padded(this.countAt(check))
+				}, (_, number) => {
+					const entity = numbered[number];
+					const place = ended[number] ?? (seenBy[entity]?.includes(who)
+						? this.units.placeOf(entity)
+						: undefined);
+
+					return place === undefined
+						? `nobody ${String(number)}`
+						: this.limits.ground.tileAt(place).join(" ");
+				});
+	}
+
+	// How many numbers had been anyone's by then.
+	private countAt(check: number): number {
+		return this.units.numbered.filter((entity, number) => this.starts[number] !== undefined || this.units.history.deeds[entity][0].at <= check * CHECK).length;
+	}
+
+	private spareKey(number: number): string {
+		while (this.spare.length <= number) {
+			this.spare.push(makeKey());
+		}
+
+		return this.spare[number];
+	}
+
 	// (once a turn, as it's seen further off than anyone goes in one)
 	private explore() {
-		const { ground } = this.limits;
+		const { ground, kinds } = this.limits;
+		const { kind, life, numbered } = this.units;
 		const before = this.ended.get(this.latest - 1);
-		const blocks = this.eyes().flatMap((eye, unit) => {
-			const tile = ground.tileAt(eye);
+		const blocks = this.places().flatMap((place, number) => {
+			const was = before?.[number];
 
-			return before !== undefined && tile.join(" ") === ground.tileAt(before[unit]).join(" ")
+			return place === undefined || (was !== undefined && life[numbered[number]].at < this.tick - CHECK && ground.tileAt(place).join(" ") === ground.tileAt(was).join(" "))
 				? []
-				: this.explored.see(tile, eye.sight);
+				: this.explored.see(ground.tileAt(place), kinds[kind[numbered[number]]].sight);
 		});
 
 		if (blocks.length > 0) {
@@ -357,7 +543,10 @@ export class OwnSide {
 
 	private end() {
 		this.explore();
-		this.ended.set(this.latest, this.near());
+		this.works.endTurn(this.tick);
+		this.inSight = undefined;
+		this.explore();
+		this.ended.set(this.latest, this.byNumber());
 
 		for (const check of this.ended.keys()) {
 			if (check < this.latest - 1) {
@@ -367,12 +556,13 @@ export class OwnSide {
 	}
 }
 
-// Another player's units, as far as this one has been shown them.
+const partOf = ({ kind, up = Infinity }: Life, { kinds }: Limits, tick: number) => Math.min(1, Math.max(0, tick - up + 1) / Math.max(1, ticksToMake(kinds[kind])));
+
+// Another player's units and buildings, as far as this one has been shown them, each by its number.
 export class OtherSide {
 	fault: string | undefined;
 
 	private readonly limits: Limits;
-	private readonly kinds: string[];
 	private readonly looked = new Map<number, Eye[]>();
 	// (messages take as long whatever speed the match goes at)
 	private readonly now: () => number;
@@ -393,13 +583,50 @@ export class OtherSide {
 	};
 
 	constructor(starts: Start[], limits: Limits, own: OwnSide, now: () => number, state?: OtherState) {
-		this.kinds = starts.map(({ kind }) => kind);
 		this.limits = limits;
 		this.now = now;
 		this.own = own;
 		this.heardAt = state?.heardAt ?? now();
 		this.have = state?.have ?? 0;
-		this.units = state?.units ?? starts.map(({ kind, ...start }) => ({ "check": 0, "body": start, "seals": "" }));
+		this.units = state?.units ?? Array.from({
+			"length": padded(starts.length)
+		}, (_, number) => (starts[number] === undefined
+			? { "check": 0, "seals": "" }
+			: {
+					"check": 0,
+					"seals": "",
+					"life": lifeAtStart(starts[number], limits.kinds),
+					"body": { "x": starts[number].x, "y": starts[number].y }
+				}));
+	}
+
+	// How many numbers it has, nobody's among them.
+	get count(): number {
+		return this.units.length;
+	}
+
+	// Its buildings that have been in sight, and weren't gone when last looked at.
+	get buildings(): Near[] {
+		return this.units.filter(({ isSeen, life }) => isSeen === true && isThere(life) && life.up !== undefined && this.limits.kinds[life.kind].size !== undefined).map(({ body, life }) => nearOf(body, life, this.limits.kinds));
+	}
+
+	whoIs(number: number): { "at": number; "kind": string } | undefined {
+		const { life } = this.units[number];
+
+		return isThere(life)
+			? { "at": life.at, "kind": life.kind }
+			: undefined;
+	}
+
+	// (what a building makes is its own side's to know)
+	progressOf(number: number): Progress | undefined {
+		const { life } = this.units[number];
+
+		return isThere(life) && this.limits.kinds[life.kind].size !== undefined
+			? {
+					"part": partOf(life, this.limits, this.own.drawnAt)
+				}
+			: undefined;
 	}
 
 	get state(): OtherState {
@@ -439,7 +666,7 @@ export class OtherSide {
 	}
 
 	async hearSealed({ asked, check, first, latest, look, seals }: Sealed): Promise<Seen | undefined> {
-		if (look === undefined || look !== this.looking?.look || check !== this.looking.check || check !== this.own.latest || first !== this.have + 1 || !Number.isSafeInteger(latest) || latest < check || this.have + seals.length > check || seals.some((each) => each.length !== this.units.length)) {
+		if (look === undefined || look !== this.looking?.look || check !== this.looking.check || check !== this.own.latest || first !== this.have + 1 || !Number.isSafeInteger(latest) || latest < check || this.have + seals.length > check || seals.some((each, index) => each.length < (seals[index - 1]?.length ?? this.units.length) || each.length > MOST_NUMBERS)) {
 			return undefined;
 		}
 
@@ -450,7 +677,11 @@ export class OtherSide {
 
 		this.heardAt = this.now();
 
-		for (const each of seals) {
+		for (const [index, each] of seals.entries()) {
+			while (this.units.length < each.length) {
+				this.units.push({ "check": this.have + index, "seals": "" });
+			}
+
 			for (const [unit, known] of this.units.entries()) {
 				known.seals = await addSeal(known.seals, each[unit]);
 			}
@@ -496,21 +727,28 @@ export class OtherSide {
 
 		this.asked = undefined;
 
-		for (const { unit, moves, keys } of units) {
+		const told = new Set<number>();
+
+		for (const { deeds, isBehind, keys, unit } of units) {
 			const known = this.units[unit];
 
-			if (known !== undefined && !now.has(unit)) {
+			if (known !== undefined && !told.has(unit)) {
 				const from = known.body;
 				const wasInSight = isInStep && before.units.has(unit);
-				const { body, "fault": lie } = await follow(known, { "moves": moves, "keys": keys }, check, this.limits, this.kinds[unit], (each, place) => (each < check && this.looked.get(each)?.some((eye) => inSight(eye, place, this.limits)) === true
-					? "it was in sight before, and wasn't shown"
-					: undefined));
-				const path = lie === undefined && wasInSight
-					? this.pathOf(from, moves, check)
+				const { body, life, "fault": lie } = await follow(known, { "deeds": deeds, "keys": keys }, check, this.limits, {
+					"onCheck": (each, place) => (each < check && this.looked.get(each)?.some((eye) => inSight(eye, place, this.limits)) === true
+						? "it was in sight before, and wasn't shown"
+						: undefined),
+					"onMade": (made) => this.faultOfMade(made)
+				});
+				const path = lie === undefined && wasInSight && isThere(life)
+					? this.pathOf(from, livesOf(deeds, known.life).at(-1).moves, check)
 					: undefined;
-				const fault = lie ?? (path === undefined || this.keepsToItsPart(unit, from, path, check)
-					? undefined
+				const fault = lie ?? (path === undefined || this.keepsToItsPart(known.life, from, path, check)
+					? this.faultOfPlace(life, body, check)
 					: "it went onto ground that wasn't its own");
+
+				told.add(unit);
 
 				if (fault === undefined) {
 					this.paths.set(unit, path === undefined
@@ -520,12 +758,24 @@ export class OtherSide {
 							}
 						: { "from": (check - 1) * CHECK, "places": path });
 					known.body = body;
+					known.life = life;
 					known.check = check;
 					known.seals = "";
-					now.add(unit);
+					known.isSeen = isThere(life) && (isBehind !== true || (known.isSeen === true && known.life.at === life.at));
+
+					if (isThere(life) && isBehind !== true) {
+						now.add(unit);
+					}
 				} else {
 					this.fault ??= `unit ${String(unit + 1)}: ${fault}`;
 				}
+			}
+		}
+
+		// (a building doesn't move, so it's still there to be shown, or to be shown gone)
+		for (const [unit, { body, isSeen, life }] of this.units.entries()) {
+			if (isSeen === true && !told.has(unit) && this.limits.kinds[life.kind].size !== undefined && eyes.some((eye) => inSight(eye, body, this.limits))) {
+				this.fault ??= `unit ${String(unit + 1)}: it's in sight, and wasn't shown`;
 			}
 		}
 
@@ -552,16 +802,15 @@ export class OtherSide {
 	// Those in sight, as the last turn ended. One that's gone stands where it was last seen.
 	near(isGone = false): Near[] {
 		return [...this.shown.units].map((unit) => {
-			const { body } = this.units[unit];
+			const { body, life } = this.units[unit];
 
-			return {
+			return nearOf({
 				"x": body.x,
 				"y": body.y,
 				"move": isGone
 					? undefined
-					: body.move,
-				...this.limits.kinds[this.kinds[unit]]
-			};
+					: body.move
+			}, life, this.limits.kinds);
 		});
 	}
 
@@ -602,13 +851,61 @@ export class OtherSide {
 	}
 
 	// (its page was shown this side's near it, so it knew what was its own)
-	private keepsToItsPart(unit: number, from: Body, path: Place[], check: number): boolean {
-		const borders = bordersOf({
-			...from,
-			...this.limits.kinds[this.kinds[unit]]
-		}, this.own.nearAt(check - 1));
+	private keepsToItsPart(life: Life, from: Body, path: Place[], check: number): boolean {
+		const borders = bordersOf(nearOf(from, life, this.limits.kinds), this.own.nearAt(check - 1));
 
 		return path.every(({ x, y }) => isWithin(borders, x - from.x, y - from.y));
+	}
+
+	// One that's made comes out by a building that was finished in time to make it, after the last it's known to have made.
+	private faultOfMade({ at, by, kind, x, y }: Made): string | undefined {
+		const { ground, kinds } = this.limits;
+
+		if (kinds[kind].size !== undefined) {
+			return undefined;
+		}
+
+		const { body, life } = this.units[by] ?? {};
+
+		if (!isThere(life) || kinds[life.kind].trains?.includes(kind) !== true) {
+			return `nothing there makes ${named(kind)}`;
+		}
+
+		// (each has its time to itself, whichever of two is told of first)
+		const isInTime = at - finishedAt(life, kinds[life.kind]) >= ticksToMake(kinds[kind]) && this.units.filter((each) => each.life?.by === by).every(({ "life": other }) => (other.at < at
+			? at - other.at >= ticksToMake(kinds[kind])
+			: other.at - at >= ticksToMake(kinds[other.kind])));
+
+		return !isInTime
+			? `it was made in less time than ${named(kind)} takes`
+			: tilesOut(ground, body, kinds[life.kind].size, { "x": x, "y": y }) > OUT
+				? "it came out too far from where it was made"
+				: undefined;
+	}
+
+	// Whether it's where this side's own were. (they'd have seen it as it was made, so only the last turn is to be looked at)
+	private faultOfPlace(life: Life | undefined, body: Body, check: number): string | undefined {
+		const { ground, kinds } = this.limits;
+
+		if (!isThere(life)) {
+			return undefined;
+		}
+
+		const it = nearOf(body, life, kinds);
+
+		if (it.site === undefined) {
+			return life.at === check * CHECK && life.at > 0 && this.own.nearAt(check).some((each) => gap(each, it) < -TOUCHING)
+				? "it was made where another stood"
+				: undefined;
+		}
+
+		if (life.up === (check - 1) * CHECK + 1 && !isClear(it, this.own.nearAt(check - 1))) {
+			return "it went up with someone on its ground";
+		}
+
+		return life.at <= (check - 1) * CHECK && this.own.nearAt(check - 1).some((each) => each.site !== undefined && each.site.at <= life.at && overlap(each, it, ground.tile))
+			? "it's where another's was first"
+			: undefined;
 	}
 
 	// Neither plays more than a turn past the other, unless it took it for gone, and then by no more than there was time for.
@@ -634,6 +931,7 @@ if (isEntry(import.meta)) {
 
 	const { Ground } = await import("./ground");
 	const { octagon } = await import("./shape");
+	const { shapeOfBuilding } = await import("./ground");
 
 	const limits = {
 		"ground": new Ground({ "height": 1000, "tilewidth": 64, "width": 1000 }, () => false),
@@ -641,12 +939,28 @@ if (isEntry(import.meta)) {
 			"walker": {
 				"speed": 120,
 				"sight": 4,
-				"shape": octagon(64)
+				"shape": octagon(64),
+				"time": 2
 			},
 			"lookout": {
 				"speed": 120,
 				"sight": 9,
 				"shape": octagon(64)
+			},
+			"farm": {
+				"speed": 0,
+				"sight": 4,
+				"size": 2,
+				"shape": shapeOfBuilding(2),
+				"time": 1
+			},
+			"barracks": {
+				"speed": 0,
+				"sight": 5,
+				"size": 3,
+				"shape": shapeOfBuilding(3),
+				"time": 2,
+				"trains": ["walker"]
 			}
 		}
 	};
@@ -677,7 +991,7 @@ if (isEntry(import.meta)) {
 
 		return asked === undefined
 			? undefined
-			: seen.hearShown(tell(await theirs.answerSeen("me", asked, ["walker"])));
+			: seen.hearShown(tell(await theirs.answerSeen("me", asked, 16)));
 	}
 
 	// one who comes to a match long begun starts from where it is, and what was done in it is still held to what was sealed
@@ -688,11 +1002,11 @@ if (isEntry(import.meta)) {
 	}
 
 	while (await ask() === undefined) {
-		assert.deepEqual(seen.places(), [undefined, undefined]);
+		assert.ok(seen.places().every((place) => place === undefined));
 	}
 
 	assert.equal(mine.latest, 400);
-	assert.deepEqual(seen.places(), [undefined, undefined]);
+	assert.ok(seen.places().every((place) => place === undefined));
 
 	// a question about a turn it hasn't played is kept until it has
 	mine.playTurn();
@@ -806,13 +1120,13 @@ if (isEntry(import.meta)) {
 	takes.send([0], at(5, 5));
 
 	for (let turn = 0; turn < 4; turn += 1) {
-		await taken.hearShown(await takes.answerSeen("me", await taken.hearSealed(await takes.answerLook("me", taken.look())), ["walker"]));
+		await taken.hearShown(await takes.answerSeen("me", await taken.hearSealed(await takes.answerLook("me", taken.look())), 16));
 		time += CHECK * TICK;
 		takes.playTurn();
 		holds.playTurn(taken.near());
 	}
 
-	await taken.hearShown(await takes.answerSeen("me", await taken.hearSealed(await takes.answerLook("me", taken.look())), ["walker"]));
+	await taken.hearShown(await takes.answerSeen("me", await taken.hearSealed(await takes.answerLook("me", taken.look())), 16));
 	assert.equal(taken.fault, "unit 1: it went onto ground that wasn't its own");
 
 	// it walks through what's in sight, and its page doesn't say so
@@ -848,6 +1162,129 @@ if (isEntry(import.meta)) {
 
 		const asked = await found.hearSealed(await post.answerLook("me", found.look()));
 
-		assert.deepEqual((await found.hearShown(await post.answerSeen("me", asked, [kind]))).came, came);
+		assert.deepEqual((await found.hearShown(await post.answerSeen("me", asked, 16))).came, came);
+	}
+
+	// what's built and trained in sight of another is held to how long it takes, where it can be and who was first
+	const held = async (kinds: object, orders: (side: OwnSide, turn: number) => void, { building, tell = (shown) => shown }: { "building"?: Start; "tell"?: (shown: Shown, turn: number) => Shown } = {}) => {
+		const made = [
+			at(8, 5, "barracks"),
+			at(8, 9)
+		];
+		const own = [
+			at(11, 5, "lookout"),
+			...building === undefined
+				? []
+				: [building]
+		];
+		const builder = new OwnSide(made, {
+			...limits,
+			"kinds": {
+				...limits.kinds,
+				...kinds
+			}
+		});
+		const guard = new OwnSide(own, limits);
+		const [guarded, watching] = [
+			new OtherSide(own, limits, builder, now),
+			new OtherSide(made, limits, guard, now)
+		];
+
+		for (let turn = 0; turn < 40; turn += 1) {
+			for (const [asker, teller] of [
+				[guarded, guard],
+				[watching, builder]
+			] as const) {
+				const asked = await asker.hearSealed(await teller.answerLook("me", asker.look()));
+				const shown = await teller.answerSeen("me", asked, asker.count);
+
+				await asker.hearShown(asker === watching
+					? tell(shown, turn)
+					: shown);
+			}
+
+			time += CHECK * TICK;
+			orders(builder, turn);
+			builder.playTurn(kinds["blind"] === undefined
+				? guarded.near()
+				: []);
+			guard.playTurn(watching.near());
+		}
+
+		return { "fault": watching.fault, "builder": builder, "watching": watching };
+	};
+
+	const { barracks, farm, walker } = limits.kinds;
+	const farmAt = (column: number, row: number, on = 1) => function(side: OwnSide, turn: number) {
+		if (turn === on) {
+			side.build("farm", at(column, row));
+		}
+	};
+
+	const trains = (side: OwnSide, turn: number) => {
+		if (turn === 1) {
+			side.train([0], "walker");
+			side.train([0], "walker");
+		}
+	};
+
+	const honest = await held({}, function(side, turn) {
+		farmAt(11, 8)(side, turn);
+		farmAt(11, 2)(side, turn);
+		trains(side, turn);
+
+		// (one called off as it goes up, and one of two that are trained)
+		if (turn === 4) {
+			side.cancel([3]);
+			side.cancel([0], 1);
+		}
+	});
+
+	assert.equal(honest.fault, undefined);
+	assert.deepEqual([honest.builder.near().length, honest.watching.near().length], [4, 4]);
+	assert.deepEqual(honest.builder.progressOf(0).queue, []);
+
+	for (const [fault, cheats] of [
+		[
+			/unit 3: it was made in less time than a walker takes/,
+			held({
+				"walker": { ...walker, "time": 1 }
+			}, trains)
+		],
+		[
+			/unit 4: nothing there makes a walker/,
+			held({
+				"farm": {
+					...farm,
+					"trains": ["walker"]
+				}
+			}, function(side, turn) {
+				farmAt(11, 8)(side, turn);
+				side.train([2], "walker");
+			})
+		],
+		[
+			/unit 3: it went up with someone on its ground/,
+			held({ "blind": barracks }, farmAt(11, 5))
+		],
+		[
+			/unit 3: it's where another's was first/,
+			held({ "blind": barracks }, farmAt(10, 8), {
+				"building": at(11, 9, "farm")
+			})
+		],
+		[
+			/unit 1: it's in sight, and wasn't shown/,
+			held({}, () => undefined, {
+				"tell": (shown, turn) => (turn < 5
+					? shown
+					: {
+							...shown,
+							"units": shown.units.filter(({ unit }) => unit !== 0)
+						})
+			})
+		]
+	] as const) {
+		assert.match((await cheats).fault ?? "nothing", fault);
 	}
 }

@@ -1,0 +1,8 @@
+{
+  "title": "Someone watching",
+  "why": "Someone who isn't playing watches a match as it's played, both sides at once (the user, 2026-12-30). They see what neither player may, and could tell one of them, so the referee (F-31) shows it to them some minutes late. A match only has its players in it now.",
+  "parent": "F-3",
+  "needs": [
+    "F-31"
+  ]
+}

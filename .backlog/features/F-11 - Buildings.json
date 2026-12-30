@@ -1,9 +1,15 @@
 {
   "title": "Buildings",
-  "why": "A building is put where there's room and nothing is in the way, shown under the pointer first, green or red, and goes up over time. It blocks the way, as an octagon a quarter tile in from its ground with its corners cut as much, so units round it closely (F-24), and those on its ground step off. Pre-cut had all of that, with no cost and no worker: it was placed and went up by itself. A worker putting it up, its cost and farms that say how many units a side can feed come with F-10. Each side's buildings are its own to know, so one is told, sealed and checked as a unit is (F-3): when it was begun, and that its ground was free as far as the other can tell. A unit's way was found by its own page, so one going through where the other has a building it hasn't seen has to be settled as they meet.",
+  "why": "A building is put where there's room and its side can see, shown under the pointer first, green or red, goes up over time, and can be called off until it's finished. Pre-cut had all of that but calling off, with no cost and no worker: it was placed and went up by itself. A worker putting it up, its cost, what's given back when it's called off, and farms that say how many units a side can feed come with F-10. war2 has a farm, 2 tiles across and 5 seconds to build, and a barracks, 3 and 10, which are chosen for the pointer with F and B, and called off with Escape or by a button (rules.ts, choices.ts). A rule says `build(scene, \"farm\", x, y)` and `cancel(farm)`. util/match/works.ts (F-3) has what a side builds and trains. It's all done as a turn begins or ends (D-4), when both sides know who's near. One is marked out as a turn ends, and those of its side on its ground step off. It goes up as the first turn begins with nobody on it, and until then it's an outline that blocks nobody already there. Called off, it's gone from the next tick, and whoever it was in the way of can go through. It blocks as an octagon a quarter tile in from its ground with its corners cut as much, so units go round it closely (F-24). Of two sides' on the same ground the one that was first stays, and neither of two marked out at once. A building is told, sealed and checked as a unit is (F-3): one that went up on somebody, or where another's was first, or in sight and not shown, is caught. A side plans its ways around the other's buildings it has seen, until it sees they're gone. The number of one that's gone is another's once everyone who was shown it has seen it gone. A side has 100 buildings at most. The test is the scenes (F-28), sides.ts's cheats, war2's own and its browser spec (F-5). In 111 matches of two sides told at random to build, train, call off and go, 75 of them by two pages that reload now and then, nobody was nearer another or a building than touching, and no honest side was called a cheat. Of 312 units left alone after 12 of them, 310 got where they were going, and the two that didn't were two tiles wide (F-22).",
   "parent": "F-4",
   "needs": [
     "F-9",
     "F-22"
+  ],
+  "questions": [
+    {
+      "id": "mark",
+      "text": "One that's only just been told to be built can't be called off until it's marked out as the turn ends, a quarter of a second at most, or for as long as the match is paused."
+    }
   ]
 }

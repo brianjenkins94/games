@@ -16,7 +16,7 @@
     },
     {
       "id": "many",
-      "text": "A side of 400, as many as pre-cut let one have, marches in time, but two that meet don't play in time: 448 ms a turn each, which is 250 long. 200 against 200 take 239, with 1 turn in 20 over 499, and 100 against 100 take 118 (measured in Node, groups of 40 going at each other). Of the 448, 283 is marching, mostly `findUpClose` looking for ways past those of the other side, and 165 is telling what's in sight without giving away the rest (F-3's `pace`). It's due before a side can have many, with training (F-12)."
+      "text": "A side of 400, as many as pre-cut let one have, marches in time, but two that meet don't play in time: 448 ms a turn each, which is 250 long. 200 against 200 take 239, with 1 turn in 20 over 499, and 100 against 100 take 118 (measured in Node, groups of 40 going at each other). Of the 448, 283 is marching, mostly `findUpClose` looking for ways past those of the other side, and 165 is telling what's in sight without giving away the rest (F-3's `pace`). So training stops at 100 a side (works.ts's `MOST`), and this is due before that's raised."
     }
   ]
 }

@@ -7,5 +7,11 @@
   ],
   "needs": [
     "F-9"
+  ],
+  "questions": [
+    {
+      "id": "remembered",
+      "text": "The other's building is drawn only while it's in sight. Warcraft 2 leaves it where it was last seen, dim, and a side's units go around it by memory already (F-11)."
+    }
   ]
 }

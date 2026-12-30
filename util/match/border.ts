@@ -8,8 +8,9 @@ import { FP, run, TICK } from "./simulation";
 // How far two may be into each other: 4 pixels planned for, and one as each step is rounded.
 export const TOUCHING = 5 * FP;
 
-// One as it is when a turn begins, and how fast its kind goes.
-export interface Near extends Standing { "speed": number; "move"?: Move }
+// One as it is when a turn begins, and how fast its kind goes. A building was marked out at a tick, and is so many tiles
+// across.
+export interface Near extends Standing { "speed": number; "move"?: Move; "site"?: { "at": number; "up"?: number; "size": number } }
 
 // How far it may go this turn, along a way that's across and down by one, or by none.
 export interface Border { "across": number; "down": number; "most": number }
@@ -93,9 +94,14 @@ function split(first: Near, second: Near): [Border, Border] | undefined {
 		};
 	}).sort((one, other) => Number(other.apart) - Number(one.apart) || other.left - one.left);
 	const both = wants[0] + wants[1];
-	const share = both <= room
-		? wants[0] + Math.floor((room - both) / 2)
-		: Math.floor(room * wants[0] / both);
+	// (a building needs none)
+	const share = first.speed === 0 || second.speed === 0
+		? first.speed === 0
+			? 0
+			: room
+		: both <= room
+			? wants[0] + Math.floor((room - both) / 2)
+			: Math.floor(room * wants[0] / both);
 
 	return [
 		{ "across": across, "down": down, "most": share },
