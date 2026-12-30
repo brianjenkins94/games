@@ -76,7 +76,7 @@ const nameOf = (scene, kind: string): string => NAMES[myTeam(scene)]?.[kind] ?? 
 const keyOf = (scene, kind: string) => nameOf(scene, kind)[0].toUpperCase();
 
 // The ground nobody on a player's side sees now, and what they never have, from 0 up to 1.
-const DIM = 0.5;
+const DIM = 0x7F / 255;
 const UNSEEN = 1;
 
 const TILE = 32;

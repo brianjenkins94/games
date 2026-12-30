@@ -8,6 +8,10 @@ import { isBuilding, kinds } from "./rules";
 const unitsOf = (people: string, name: string) => new URL(`./assets/graphics/${people}/units/${name}.png`, import.meta.url).toString();
 const buildingsOf = (people: string, name: string) => new URL(`./assets/graphics/tilesets/${level.season}/${people}/buildings/${name}.png`, import.meta.url).toString();
 
+// Of the season's ground, the pictures it starts with.
+export const EDGES = "edges";
+const EDGES_SHEET = new URL(`./assets/graphics/tilesets/${level.season}/terrain/${level.season}.png`, import.meta.url).toString();
+
 // Which row of a sheet each tick of a walk is, five pictures a row: from away to toward, turning right.
 const AWAY_TO_TOWARD = 5;
 
@@ -92,6 +96,12 @@ export function loadLooks(scene) {
 	for (const sheet of new Set(Object.keys(LOOKS).flatMap(looksOf).map(([, look]) => look.sheet))) {
 		scene.load.image(sheet, sheet);
 	}
+
+	scene.load.spritesheet(EDGES, EDGES_SHEET, {
+		"frameWidth": 32,
+		"frameHeight": 32,
+		"endFrame": 15
+	});
 }
 
 function paintedFor(team: string, image: HTMLImageElement): HTMLCanvasElement {

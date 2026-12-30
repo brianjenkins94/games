@@ -4,7 +4,7 @@ import { Ground } from "../../util/match/ground";
 import { showFog } from "../../util/phaser/fog";
 import { load } from "../../util/phaser/Tilemap";
 import { isDrawn, level } from "./levels";
-import { loadLooks, paintLooks, showLooks, TOWARD } from "./looks";
+import { EDGES, loadLooks, paintLooks, showLooks, TOWARD } from "./looks";
 import { drawPathing, togglePathing } from "./pathing";
 import { darknessAt, dragged, followPointer, isBuilding, kinds, lookAtUnits, moveView, pressKey, roomOf, siteUnderPointer, stopUnits, thingsAtStart } from "./rules";
 
@@ -121,7 +121,7 @@ export function create(scene) {
 	}
 
 	scene.events.on("joined", () => { lookAtUnits(scene); });
-	showFog(scene, tilemap, (column, row) => darknessAt(scene, column, row));
+	showFog(scene, tilemap, (column, row) => darknessAt(scene, column, row), EDGES);
 	// (over whoever's made later)
 	pens.set(scene, scene.add.graphics().setDepth(1));
 	scene.input.mouse.disableContextMenu();
