@@ -199,8 +199,12 @@ export class OwnSide {
 	}
 
 	// (at their kinds' speeds, if it isn't said)
-	send(units: number[], place: Place, speed?: number) {
-		this.march.send(units.map((unit) => this.units.entities[unit]), place, speed);
+	send(units: number[], place: Place, how: { "isNext"?: boolean; "speed"?: number } = {}) {
+		this.march.send(units.map((unit) => this.units.entities[unit]), place, how);
+	}
+
+	stop(units: number[]) {
+		this.march.stop(units.map((unit) => this.units.entities[unit]));
 	}
 
 	near(): Near[] {
@@ -677,7 +681,7 @@ if (isEntry(import.meta)) {
 	}
 
 	// one who comes to a match long begun starts from where it is, and what was done in it is still held to what was sealed
-	theirs.send([0], at(3, 1), 120);
+	theirs.send([0], at(3, 1), { "speed": 120 });
 
 	for (let turn = 0; turn < 400; turn += 1) {
 		theirs.playTurn();
@@ -812,7 +816,7 @@ if (isEntry(import.meta)) {
 	assert.equal(taken.fault, "unit 1: it went onto ground that wasn't its own");
 
 	// it walks through what's in sight, and its page doesn't say so
-	theirs.send([0], at(10, 1), 120);
+	theirs.send([0], at(10, 1), { "speed": 120 });
 
 	for (let check = 0; check < 20; check += 1) {
 		await look((shown) => ({ ...shown, "units": [] }));

@@ -1,5 +1,6 @@
 import type { Hub, RtcLink, Transport } from "@brianjenkins94/hub";
 import type { Limits } from "./history";
+import type { Orders } from "../phaser/things";
 import type { Look, OtherState, OwnState, Sealed, Seen, Shown, Start } from "./sides";
 import type { Place } from "./simulation";
 import { createHub, dataChannelTransport, joinLobby } from "@brianjenkins94/hub";
@@ -12,6 +13,7 @@ import { FP, SPEEDS, TICK } from "./simulation";
 const BEAT = 50;
 const HERE_EVERY = 1000;
 const GONE_AFTER = 5000;
+const HELD_UP = 1000;
 const RETRY = 5000;
 // A page that comes back sooner goes on with the match it was in.
 const KEPT_FOR = 60000;
@@ -83,6 +85,8 @@ export class Match {
 		"paused": false
 	};
 
+	// Who the next turn is waiting for, and since when.
+	private late: { "team": string; "since": number } | undefined;
 	private guests = 0;
 	private id: string | undefined;
 	private kept: Kept | undefined;
@@ -140,7 +144,10 @@ export class Match {
 			setInSight(thing, false);
 		}
 
-		sendOrders(scene, (sent, x, y, speed) => { this.send(sent, x, y, speed); });
+		sendOrders(scene, {
+			"send": (sent, x, y, how) => { this.send(sent, x, y, how); },
+			"stop": (told) => { this.stop(told); }
+		});
 		hub.subscribe(this.subject("here"), (data) => {
 			if (typeof (data as Here)?.player === "string") {
 				this.seat(data as Here);
@@ -171,6 +178,17 @@ export class Match {
 		].map(({ side, team }) => (side.fault === undefined
 			? undefined
 			: `${team}'s ${side.fault}`)).find((fault) => fault !== undefined);
+	}
+
+	// Who's held the match up for a while, if anyone. In a few seconds more it goes on without them.
+	get waitingFor(): string | undefined {
+		return this.late !== undefined && performance.now() - this.late.since >= HELD_UP
+			? this.late.team
+			: undefined;
+	}
+
+	get gone(): string[] {
+		return [...this.others].filter(([player]) => this.isGone(player)).map(([, { team }]) => team);
 	}
 
 	get speed(): number {
@@ -314,7 +332,11 @@ export class Match {
 	// waits for one that's gone.
 	private playTurns() {
 		const { side } = this.own;
-		const others = [...this.others].map(([player, other]) => ({ "side": other.side, "isGone": performance.now() - this.heard.get(player) > GONE_AFTER }));
+		const others = [...this.others].map(([player, { side: theirs, team }]) => ({
+			"team": team,
+			"side": theirs,
+			"isGone": this.isGone(player)
+		}));
 		let hasPlayed = false;
 
 		while (side.isDue && others.every((other) => other.isGone || other.side.isShown)) {
@@ -326,12 +348,26 @@ export class Match {
 			this.ask();
 		}
 
+		const late = side.isDue
+			? others.find((other) => !other.isGone && !other.side.isShown)?.team
+			: undefined;
+
+		if (hasPlayed || late !== this.late?.team) {
+			this.late = late === undefined
+				? undefined
+				: { "team": late, "since": performance.now() };
+		}
+
 		for (const [player, look] of side.early) {
 			if (look.check <= side.latest) {
 				side.early.delete(player);
 				void this.answerLook(player, look);
 			}
 		}
+	}
+
+	private isGone(player: string): boolean {
+		return performance.now() - this.heard.get(player) > GONE_AFTER;
 	}
 
 	private ask() {
@@ -503,8 +539,22 @@ export class Match {
 		}
 	}
 
-	private send(sent: any[], x: number, y: number, speed?: number) {
-		const units = sent.map((thing) => this.units[this.own?.team]?.findIndex((each) => each.thing === thing) ?? -1).filter((unit) => unit !== -1);
+	// (none of another's, as nobody orders those)
+	private ownOf(things: any[]): number[] {
+		return things.map((thing) => this.units[this.own?.team]?.findIndex((each) => each.thing === thing) ?? -1).filter((unit) => unit !== -1);
+	}
+
+	private stop(told: any[]) {
+		const units = this.ownOf(told);
+
+		if (units.length > 0) {
+			this.own.side.stop(units);
+			this.watching.log.debug(`${this.own.team} stops ${units.map((unit) => unit + 1).join(", ")}`);
+		}
+	}
+
+	private send(sent: any[], x: number, y: number, how: Parameters<Orders["send"]>[3]) {
+		const units = this.ownOf(sent);
 
 		if (units.length > 0) {
 			const { across, down, tile } = this.limits.ground;
@@ -512,8 +562,10 @@ export class Match {
 			this.own.side.send(units, {
 				"x": Math.round(Math.min(Math.max(x, 0), across * tile) * FP),
 				"y": Math.round(Math.min(Math.max(y, 0), down * tile) * FP)
-			}, speed);
-			this.watching.log.debug(`${this.own.team} sends ${units.map((unit) => unit + 1).join(", ")} to ${String(Math.round(x))}, ${String(Math.round(y))}`);
+			}, how);
+			this.watching.log.debug(`${this.own.team} sends ${units.map((unit) => unit + 1).join(", ")}${how.isNext === true
+				? " next"
+				: ""} to ${String(Math.round(x))}, ${String(Math.round(y))}`);
 		}
 	}
 

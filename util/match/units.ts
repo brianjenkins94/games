@@ -6,6 +6,10 @@ import { Nearby } from "./nearby";
 
 export interface Held { "ticks": number; "left": number; "lookAt": number; "gaveUp": boolean }
 
+// One part of where it's told to go: its own place there, how fast, and which of the orders it's of, as those sent
+// together can trade places.
+export interface Leg { "to": Place; "order": number; "speed": number }
+
 // A unit as it's kept when its page reloads, and as whoever only looks is given it.
 export interface Unit {
 	"kind": string;
@@ -20,8 +24,9 @@ export interface Unit {
 	"sent"?: Place;
 	// How many times what it has seen on the way there has cut its way off.
 	"cutOff"?: number;
-	// Which of the orders it was sent by, as those sent together can trade places.
 	"order"?: number;
+	// Where it goes once it's there, and then.
+	"next"?: Leg[];
 	// How many ticks it's stood still for, and has left to ask for, and where it's making way to.
 	"still"?: number;
 	"asks"?: number;
@@ -45,7 +50,8 @@ export class Units {
 		"speed": [] as number[],
 		"sent": [] as (Place | undefined)[],
 		"cutOff": [] as number[],
-		"number": [] as number[]
+		"number": [] as number[],
+		"next": [] as Leg[][]
 	};
 
 	readonly wait = {
@@ -139,6 +145,7 @@ export class Units {
 			"sent": this.order.sent[entity],
 			"cutOff": this.order.cutOff[entity],
 			"order": this.order.number[entity],
+			"next": this.order.next[entity],
 			"still": this.wait.still[entity],
 			"asks": this.wait.asks[entity],
 			"aside": this.wait.aside[entity],
@@ -148,7 +155,7 @@ export class Units {
 		}));
 	}
 
-	private add({ asks = 0, aside, body, cutOff = 0, held, keys, kind, letsGo = 0, moves, order = 0, sent, speed, still = 0, stood = false, way }: Unit) {
+	private add({ asks = 0, aside, body, cutOff = 0, held, keys, kind, letsGo = 0, moves, next = [], order = 0, sent, speed, still = 0, stood = false, way }: Unit) {
 		const entity = addEntity(this.world);
 
 		this.entities.push(entity);
@@ -162,6 +169,7 @@ export class Units {
 		this.order.sent[entity] = sent;
 		this.order.cutOff[entity] = cutOff;
 		this.order.number[entity] = order;
+		this.order.next[entity] = next;
 		this.wait.still[entity] = still;
 		this.wait.asks[entity] = asks;
 		this.wait.aside[entity] = aside;

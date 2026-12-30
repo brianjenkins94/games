@@ -4,7 +4,7 @@ import { Ground } from "../../util/match/ground";
 import { showFog } from "../../util/phaser/fog";
 import { load } from "../../util/phaser/Tilemap";
 import { field } from "./levels/field";
-import { darknessAt, dragged, followPointer, kinds, lookAtUnits, moveView } from "./rules";
+import { darknessAt, dragged, followPointer, kinds, lookAtUnits, moveView, stopUnits } from "./rules";
 
 export const name = "war2";
 
@@ -32,7 +32,7 @@ function drawChosen(scene) {
 		}
 	}
 
-	if (pointer.isDown) {
+	if (pointer.primaryDown) {
 		pen.strokeRectShape(dragged(scene, pointer));
 	}
 }
@@ -53,7 +53,9 @@ export function create(scene) {
 	scene.events.on("joined", () => { lookAtUnits(scene); });
 	showFog(scene, field, (column, row) => darknessAt(scene, column, row));
 	pens.set(scene, scene.add.graphics());
+	scene.input.mouse.disableContextMenu();
 	scene.input.on("pointerup", (pointer) => { followPointer(scene, pointer); });
+	scene.input.keyboard.on("keydown-S", () => { stopUnits(scene); });
 }
 
 export function update(scene, time, delta) {
@@ -131,6 +133,8 @@ if (isEntry(import.meta)) {
 	]);
 	const tap = ({ scene }, [x, y]: number[]) => {
 		followPointer(scene, {
+			"button": 0,
+			"wasTouch": true,
 			"downX": x,
 			"downY": y,
 			"x": x,
@@ -270,9 +274,12 @@ if (isEntry(import.meta)) {
 	// its page reloads while the other's plays on: its side is as it was, and the other's still believes it
 	first.close();
 	second.match.takeTurn();
+	await until("the second to say who it's waiting for", () => second.match.waitingFor === "blue");
 	first = await opened("first");
 	first.linkTo(second);
 	await there(first, "blue", near);
+	await until("the second to go on", () => second.match.waitingFor === undefined);
+	assert.deepEqual(second.match.gone, []);
 
 	// and it goes out of sight again
 	tap(first, near);

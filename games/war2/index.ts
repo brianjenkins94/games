@@ -11,7 +11,7 @@ const status = document.querySelector<HTMLElement>("#status");
 const invitation = document.querySelector<HTMLInputElement>("#invitation");
 
 function showStatus(match: Match) {
-	const { code, fault, full, hosting, team } = match;
+	const { code, fault, full, gone, hosting, team, waitingFor } = match;
 
 	showControls(match, hosting);
 	status.textContent = team === undefined
@@ -21,6 +21,12 @@ function showStatus(match: Match) {
 		: `You're ${team}${full
 			? ""
 			: ", and nobody else is here yet"}`;
+
+	if (waitingFor !== undefined) {
+		status.textContent = `Waiting for ${waitingFor}`;
+	} else if (gone.length > 0) {
+		status.textContent = `You're ${team}, and ${gone.join(" and ")} left`;
+	}
 
 	if (fault !== undefined) {
 		status.textContent = `Someone's cheating: ${fault}`;

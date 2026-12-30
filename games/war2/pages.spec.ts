@@ -51,18 +51,20 @@ async function look(page: Page, places: number[][] = []): Promise<{ "blues": [nu
 
 const blues = async (page: Page) => (await look(page)).blues;
 
-async function drag(page: Page, from: number[], to = from) {
+async function drag(page: Page, from: number[], to = from, button: "left" | "right" = "left") {
 	const box = await page.locator("canvas").boundingBox();
 	const at = ([x, y]: number[]): [number, number] => [box.x + x * box.width / 1280, box.y + y * box.height / 704];
 
 	await page.mouse.move(...at(from));
 	await page.waitForTimeout(60);
-	await page.mouse.down();
+	await page.mouse.down({ "button": button });
 	await page.mouse.move(...at(to), { "steps": 4 });
 	await page.waitForTimeout(60);
-	await page.mouse.up();
+	await page.mouse.up({ "button": button });
 	await page.waitForTimeout(100);
 }
+
+const send = async (page: Page, to: number[]) => drag(page, to, to, "right");
 
 test("two pages play one match, at the speed its host sets", async ({ page, context }) => {
 	const room = `./?room=${crypto.randomUUID()}`;
@@ -84,7 +86,7 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 	const to = [start[0] + 480, start[1]];
 
 	await drag(blue, [30, 30], [1240, 670]);
-	await drag(blue, to);
+	await send(blue, to);
 	// (what's sent goes from the next turn, which is a second on at this speed, at most)
 	await expect.poll(async () => (await blues(blue))[0] - start[0], SOON).toBeGreaterThan(1);
 
@@ -108,7 +110,7 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 	// paused, they move by the step
 	await blue.locator("#pause").click();
 	await expect(red.locator("#pause")).toHaveText("Go on");
-	await drag(blue, start);
+	await send(blue, start);
 
 	const paused = await blues(blue);
 
@@ -138,11 +140,70 @@ test("two pages play one match, at the speed its host sets", async ({ page, cont
 		? [red, blue]
 		: [blue, red];
 
+	// (a match that's paused waits for nobody)
+	await host.locator("#pause").click();
+	await expect(guest.locator("#pause")).toHaveText("Pause");
+
+	const team = host === blue
+		? "blue"
+		: "red";
+
 	await host.close();
+	await expect(says(guest)).toHaveText(`Waiting for ${team}`, SOON);
+	await expect(says(guest)).toContainText(`and ${team} left`, SOON);
 	await expect(speedOf(guest)).toBeEnabled(SOON);
 	await guest.locator("#pause").click();
-	await expect(guest.locator("#pause")).toHaveText("Pause");
+	await expect(guest.locator("#pause")).toHaveText("Go on");
 	await expect(speedOf(guest)).toHaveValue("8");
+});
+
+test("the right button sends units, with shift there next, and S stops them", async ({ page }) => {
+	await page.goto(`./?room=${crypto.randomUUID()}`);
+	await expect(says(page)).toContainText("You're blue", SOON);
+	await speedOf(page).selectOption("2");
+
+	const start = await blues(page);
+	// (up, as the bottom edge is near, and moves the view)
+	const [across, above] = [
+		[start[0] + 320, start[1]],
+		[start[0] + 320, start[1] - 192]
+	];
+	const near = async (to: number[]) => {
+		const [x, y] = await blues(page);
+
+		return Math.hypot(x - to[0], y - to[1]);
+	};
+
+	await drag(page, [30, 30], [1240, 670]);
+	await send(page, across);
+	await page.keyboard.down("Shift");
+	await send(page, above);
+	await send(page, start);
+	await page.keyboard.up("Shift");
+
+	// there, and there, and back
+	for (const to of [across, above, start]) {
+		await expect.poll(async () => near(to), { ...SOON, "intervals": [50] }).toBeLessThan(60);
+	}
+
+	// (they'd go 320 pixels, and the third they've gone by then is where they stay)
+	await send(page, across);
+	await expect.poll(async () => near(start), { ...SOON, "intervals": [50] }).toBeGreaterThan(80);
+	await page.keyboard.press("s");
+	await page.waitForTimeout(700);
+
+	const stopped = await blues(page);
+
+	expect(stopped[0] - start[0]).toBeLessThan(260);
+	await page.waitForTimeout(500);
+	expect(await blues(page)).toEqual(stopped);
+
+	// the left button on open ground lets go of them, so there's nobody to send
+	await drag(page, [30, 30]);
+	await send(page, across);
+	await page.waitForTimeout(500);
+	// (without the rings around them there's a little more blue)
+	expect(await near(stopped)).toBeLessThan(5);
 });
 
 test("ground nobody has seen is black, and what was seen is dim", async ({ page }) => {
@@ -163,7 +224,7 @@ test("ground nobody has seen is black, and what was seen is dim", async ({ page 
 	expect(seen).toBeGreaterThan(100);
 
 	await drag(page, [30, 30], [1240, 670]);
-	await drag(page, [1100, 200]);
+	await send(page, [1100, 200]);
 	// (a little of what's drawn there is flowers)
 	await expect.poll(async () => (await light())[2], SOON).toBeGreaterThan(seen * 0.8);
 	await expect.poll(async () => Math.abs((await light())[1] - seen / 2), SOON).toBeLessThan(5);

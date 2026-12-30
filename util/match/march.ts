@@ -4,7 +4,7 @@ import type { Kind, Limits } from "./history";
 import type { Box } from "./nearby";
 import type { Shape, Standing } from "./shape";
 import type { Body, Move, Place } from "./simulation";
-import type { Units } from "./units";
+import type { Leg, Units } from "./units";
 import { bordersOf, isWithin, mostIn, TOUCHING } from "./border";
 import { apart } from "./ground";
 import { CHECK } from "./history";
@@ -42,6 +42,8 @@ const ASKED_ENOUGH = 12;
 // (and before it lets everyone else go first, and for how long, or the same ones would be in each other's way forever)
 const LETS_GO_AFTER = 36;
 const LETS_GO_FOR = 72;
+// How many places one can be told to go to after the one it's going to.
+const MOST_NEXT = 32;
 
 // Where one that asks for room is going. The lower its rank, the more who make way for it.
 interface Lane { "places": Place[]; "box": Box; "rank": number; "shape": Shape }
@@ -92,48 +94,171 @@ export class March {
 	}
 
 	// Together they keep the shape they're in, at the pace of the slowest. From far apart, or sent to the same place again,
-	// they close up, each at its own.
-	send(sent: number[], place: Place, speed?: number) {
+	// they close up, each at its own. Sent there next, each goes on as it gets to where it was going, in the shape they'll
+	// be in by then.
+	send(told: number[], place: Place, { isNext = false, speed }: { "isNext"?: boolean; "speed"?: number } = {}) {
 		const { units } = this;
-		const others = this.others.filter(isStill);
-		const standing = this.everyoneStanding(sent);
-		const taken = [
-			...others,
-			...units.entities.filter((unit) => !sent.includes(unit)).map((unit) => this.standing(unit, units.endOf(unit)))
-		];
-		const middle = middleOf(sent.map((unit) => units.placeOf(unit)));
+		const { next } = units.order;
+		const sent = told.filter((unit) => !isNext || next[unit].length < MOST_NEXT);
+
+		if (sent.length === 0) {
+			return;
+		}
+
+		if (!isNext) {
+			this.forgetNext(sent);
+		}
+
+		const from = new Map(sent.map((unit) => [
+			unit,
+			isNext
+				? this.lastOf(unit)
+				: units.placeOf(unit)
+		]));
+		// (who stands where by the time they set off again is for then)
+		const taken = isNext
+			? []
+			: this.takenBut(sent);
+		const middle = middleOf([...from.values()]);
 		const asked = `${[...sent].sort((one, other) => one - other).join(" ")} to ${this.ground.tileAt(place).join(" ")}`;
-		const spread = Math.max(...sent.map((unit) => far(units.placeOf(unit), middle)));
-		const places = sent.length > 1 && (asked === this.last || spread > SPREAD * this.wide)
-			? this.closeUp(sent, middle, place, taken)
-			: this.keepShape(sent, middle, place, taken);
-		const [lead] = [
-			...places.keys()
-		].sort((one, other) => far(units.placeOf(one), middle) - far(units.placeOf(other), middle));
-		const led = lead !== undefined && spread <= SPREAD * this.wide
-			? {
-					"from": units.placeOf(lead),
-					"way": this.waysOf(lead).find(units.placeOf(lead), places.get(lead), standing)
-				}
-			: undefined;
-		const order = 1 + Math.max(0, ...units.entities.map((unit) => units.order.number[unit]));
+		const isSpread = Math.max(...[...from.values()].map((each) => far(each, middle))) > SPREAD * this.wide;
+		const places = sent.length > 1 && (asked === this.last || isSpread)
+			? this.closeUp(from, middle, place, taken)
+			: this.keepShape(from, middle, place, taken);
+		const order = this.nextOrder();
 		const pace = Math.min(...sent.map((unit) => this.kindOf(unit).speed));
+		const legs = new Map([...places].map(([unit, to]) => [
+			unit,
+			{
+				"to": to,
+				"order": order,
+				"speed": speed ?? (isSpread
+					? this.kindOf(unit).speed
+					: pace)
+			}
+		]));
 
 		this.last = asked;
 
-		for (const [unit, to] of places) {
+		if (isNext) {
+			for (const [unit, leg] of legs) {
+				next[unit] = [...next[unit], leg];
+			}
+		} else {
+			this.setOut(legs);
+		}
+	}
+
+	// Each rests where it is, or no more than about a tile on, as they rest in line with the tiles.
+	stop(told: number[]) {
+		const { units } = this;
+		const going = told.filter((unit) => units.isGoing(unit));
+		const claimed = this.takenBut(going);
+		const order = this.nextOrder();
+
+		this.last = "";
+		this.forgetNext(told);
+
+		for (const unit of going) {
+			const from = units.placeOf(unit);
+			const to = this.waysOf(unit).findPlace(from, this.nearestInLine(unit, this.justAhead(unit)), claimed) ?? from;
+
+			claimed.push(this.standing(unit, to));
+			this.setOut(new Map([
+				[
+					unit,
+					{
+						"to": to,
+						"order": order,
+						"speed": units.order.speed[unit]
+					}
+				]
+			]));
+		}
+	}
+
+	// Those who've got to where they were going go on to what's next, and those sent there together who got here at once go
+	// together.
+	private goOn() {
+		const { units } = this;
+		const { next } = units.order;
+		const groups = new Map<number, number[]>();
+
+		for (const unit of units.standing.filter((each) => next[each].length > 0)) {
+			const [{ order }] = next[unit];
+
+			groups.set(order, [...groups.get(order) ?? [], unit]);
+		}
+
+		for (const group of groups.values()) {
+			const claimed = this.takenBut(group);
+			const legs = new Map<number, Leg>();
+
+			for (const unit of group) {
+				const [leg, ...rest] = next[unit];
+				const from = units.placeOf(unit);
+				const to = this.waysOf(unit).findPlace(from, leg.to, claimed) ?? from;
+
+				next[unit] = rest;
+				claimed.push(this.standing(unit, to));
+				legs.set(unit, { ...leg, "to": to });
+			}
+
+			this.setOut(legs);
+		}
+	}
+
+	private setOut(legs: Map<number, Leg>) {
+		const { units } = this;
+		const sent = [...legs.keys()];
+		const standing = this.everyoneStanding(sent);
+		const middle = middleOf(sent.map((unit) => units.placeOf(unit)));
+		const [lead, ...rest] = [...sent].sort((one, other) => far(units.placeOf(one), middle) - far(units.placeOf(other), middle));
+		const led = far(units.placeOf(rest.at(-1) ?? lead), middle) <= SPREAD * this.wide
+			? {
+					"from": units.placeOf(lead),
+					"way": this.waysOf(lead).find(units.placeOf(lead), legs.get(lead).to, standing)
+				}
+			: undefined;
+
+		for (const [unit, { order, speed, to }] of legs) {
 			units.setWay(unit, unit === lead && led !== undefined
 				? led.way
 				: led !== undefined
 					? this.waysOf(unit).findBeside(led, units.placeOf(unit), to, standing)
 					: this.waysOf(unit).find(units.placeOf(unit), to, standing));
-			units.order.speed[unit] = speed ?? (led === undefined
-				? this.kindOf(unit).speed
-				: pace);
+			units.order.speed[unit] = speed;
 			units.order.sent[unit] = to;
 			units.order.number[unit] = order;
 			this.setOff(unit);
 		}
+	}
+
+	private nextOrder(): number {
+		const { next, number } = this.units.order;
+
+		return 1 + Math.max(0, ...this.units.entities.flatMap((unit) => [number[unit], ...next[unit].map(({ order }) => order)]));
+	}
+
+	private forgetNext(told: number[]) {
+		for (const unit of told) {
+			this.units.order.next[unit] = [];
+		}
+	}
+
+	// Where it'll be once it's done all it's told.
+	private lastOf(unit: number): Place {
+		return this.units.order.next[unit].at(-1)?.to ?? this.units.endOf(unit);
+	}
+
+	// Where everyone else stands, or will.
+	private takenBut(sent: number[]): Standing[] {
+		const { units } = this;
+
+		return [
+			...this.others.filter(isStill),
+			...units.entities.filter((unit) => !sent.includes(unit)).map((unit) => this.standing(unit, units.endOf(unit)))
+		];
 	}
 
 	// These tiles have been seen to block, so whoever's way they cut finds another from where it is.
@@ -149,10 +274,7 @@ export class March {
 		for (const unit of units.going.filter((each) => this.isCutOff(each, tiles))) {
 			const from = units.placeOf(unit);
 			const ways = this.waysOf(unit);
-			const taken = [
-				...this.others.filter(isStill),
-				...units.entities.filter((each) => each !== unit).map((each) => this.standing(each, units.endOf(each)))
-			];
+			const taken = this.takenBut([unit]);
 			const place = ways.findPlace(from, units.order.sent[unit], taken) ?? ways.findPlace(from, this.nearestInLine(unit), taken);
 			const standing = [
 				...this.others.filter(isStill),
@@ -198,6 +320,8 @@ export class March {
 	step(tick: number) {
 		const { units } = this;
 		const { wait } = units;
+
+		this.goOn();
 
 		for (const unit of units.entities) {
 			if (units.isGoing(unit) && wait.asks[unit] > 0 && wait.still[unit] > 0 && wait.still[unit] % ASKED_ENOUGH === 0) {
@@ -345,7 +469,7 @@ export class March {
 	// leaves neither as far to go.
 	private trade(unit: number, inWay: number[]): boolean {
 		const { units } = this;
-		const { number, sent } = units.order;
+		const { next, number, sent } = units.order;
 		const goes = (each: number, to: number) => (far(units.placeOf(each), units.endOf(to)) / FP) ** 2;
 		const saves = (each: number) => goes(unit, unit) + goes(each, each) - goes(unit, each) - goes(each, unit);
 		const [other] = inWay.filter((each) => number[each] === number[unit] && number[unit] > 0 && this.waysOf(each) === this.waysOf(unit) && saves(each) > 0).sort((one, two) => saves(two) - saves(one));
@@ -364,6 +488,13 @@ export class March {
 			units.setWay(each, this.waysOf(each).find(units.placeOf(each), places[index], standing));
 			sent[each] = places[index];
 			this.setOff(each);
+		}
+
+		// (and wherever they're sent next together, or they'd cross each other's way to it)
+		const nexts = [next[unit], next[other]];
+
+		for (const [index, each] of [unit, other].entries()) {
+			next[each] = nexts[index].map((leg) => ({ ...leg, "to": nexts[1 - index].find(({ order }) => order === leg.order)?.to ?? leg.to }));
 		}
 
 		return true;
@@ -531,36 +662,34 @@ export class March {
 		return this.ways.get(ground);
 	}
 
-	private keepShape(sent: number[], middle: Place, place: Place, taken: Standing[]): Map<number, Place> {
+	private keepShape(from: Map<number, Place>, middle: Place, place: Place, taken: Standing[]): Map<number, Place> {
 		const claimed = [...taken];
 		const places = new Map<number, Place>();
-		const { x, y } = this.units.position;
-		const wanted = sent.map((unit) => ({
+		const wanted = [...from].map(([unit, { x, y }]) => ({
 			"unit": unit,
-			"to": this.lineUp(unit, place, x[unit] - middle.x, y[unit] - middle.y)
+			"to": this.lineUp(unit, place, x - middle.x, y - middle.y)
 		}));
 
 		// (who can have the place it wants, first, or one that can't may take it)
 		for (const { unit, to } of wanted.sort((one, other) => Number(this.canStand(other.unit, other.to)) - Number(this.canStand(one.unit, one.to)))) {
-			this.claim(unit, to, claimed, places);
+			this.claim(unit, from.get(unit), to, claimed, places);
 		}
 
 		return wanted.every(({ to, unit }) => apart(to, places.get(unit)) === 0)
 			? places
-			: this.handOut(places, middle);
+			: this.handOut(places, from, middle);
 	}
 
 	// Where the ground breaks their shape up, the furthest place goes to whoever's nearest it, of those it fits that can get
 	// there, or others would stand around it first and shut it off.
-	private handOut(places: Map<number, Place>, middle: Place): Map<number, Place> {
-		const { units } = this;
+	private handOut(places: Map<number, Place>, from: Map<number, Place>, middle: Place): Map<number, Place> {
 		const handed = new Map<number, Place>();
 		const furthest = [...places].sort(([, one], [, other]) => far(other, middle) - far(one, middle));
 
 		for (const [has, place] of furthest) {
 			const [unit] = [
 				...places.keys()
-			].filter((each) => !handed.has(each) && (each === has || (this.waysOf(each) === this.waysOf(has) && this.waysOf(each).canReach(units.placeOf(each), place)))).sort((one, other) => far(units.placeOf(one), place) - far(units.placeOf(other), place));
+			].filter((each) => !handed.has(each) && (each === has || (this.waysOf(each) === this.waysOf(has) && this.waysOf(each).canReach(from.get(each), place)))).sort((one, other) => far(from.get(one), place) - far(from.get(other), place));
 
 			handed.set(unit, place);
 		}
@@ -568,7 +697,8 @@ export class March {
 		return handed;
 	}
 
-	private closeUp(sent: number[], middle: Place, place: Place, taken: Standing[]): Map<number, Place> {
+	private closeUp(from: Map<number, Place>, middle: Place, place: Place, taken: Standing[]): Map<number, Place> {
+		const sent = [...from.keys()];
 		// (as far from each other as the widest needs)
 		const wide = Math.max(...sent.map((unit) => 2 * this.kindOf(unit).shape.w));
 		const claimed = [...taken];
@@ -582,9 +712,9 @@ export class March {
 
 		for (const { x, y } of block) {
 			const to = { "x": place.x + x, "y": place.y + y };
-			const [unit] = sent.filter((each) => !places.has(each)).sort((one, other) => far(this.units.placeOf(one), to) - far(this.units.placeOf(other), to));
+			const [unit] = sent.filter((each) => !places.has(each)).sort((one, other) => far(from.get(one), to) - far(from.get(other), to));
 
-			this.claim(unit, this.lineUp(unit, place, x, y), claimed, places);
+			this.claim(unit, from.get(unit), this.lineUp(unit, place, x, y), claimed, places);
 		}
 
 		return places;
@@ -607,18 +737,28 @@ export class March {
 		return { "x": tile.x + off.x, "y": tile.y + off.y };
 	}
 
+	// (not quite half a tile, or one in the middle of a tile might go on a whole one)
+	private justAhead(unit: number): Place {
+		const { x, y } = this.units.placeOf(unit);
+		const [to] = this.units.wayOf(unit);
+		const [dx, dy] = [to.x - x, to.y - y];
+		const part = Math.min(1, 0.49 * this.wide / Math.max(1, distance(dx, dy)));
+
+		return { "x": x + Math.trunc(dx * part), "y": y + Math.trunc(dy * part) };
+	}
+
 	// The nearest place to where it is that's in line with where it was sent.
-	private nearestInLine(unit: number): Place {
+	private nearestInLine(unit: number, place = this.units.placeOf(unit)): Place {
 		const ground = this.groundOf(unit);
 		const sent = this.units.order.sent[unit];
 		const middle = ground.middleOf(...ground.tileAt(sent));
 
-		return this.inLine(unit, this.units.placeOf(unit), { "x": sent.x - middle.x, "y": sent.y - middle.y });
+		return this.inLine(unit, place, { "x": sent.x - middle.x, "y": sent.y - middle.y });
 	}
 
 	// (one that can get nowhere near stays as it is)
-	private claim(unit: number, to: Place, claimed: Standing[], places: Map<number, Place>) {
-		const found = this.waysOf(unit).findPlace(this.units.placeOf(unit), to, claimed) ?? this.units.endOf(unit);
+	private claim(unit: number, from: Place, to: Place, claimed: Standing[], places: Map<number, Place>) {
+		const found = this.waysOf(unit).findPlace(from, to, claimed) ?? this.lastOf(unit);
 
 		claimed.push(this.standing(unit, found));
 		places.set(unit, found);

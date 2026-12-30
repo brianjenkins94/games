@@ -1,5 +1,8 @@
 import { addComponent, addEntity, createWorld, query, removeComponent, removeEntity } from "bitecs";
 
+// What a rule can tell a match's units.
+export interface Orders { "send": (things: any[], x: number, y: number, how: { "isNext"?: boolean; "speed"?: number }) => void; "stop": (things: any[]) => void }
+
 interface Things {
 	"world": object;
 	"position": { "x": number[]; "y": number[] };
@@ -7,7 +10,7 @@ interface Things {
 	"kinds": Map<string, object>;
 	"entities": Map<any, number>;
 	"byEntity": any[];
-	"send"?: (things: any[], x: number, y: number, speed?: number) => void;
+	"orders"?: Orders;
 }
 
 const known = new WeakMap<object, Things>();
@@ -92,6 +95,16 @@ export function thingsNamed(scene, name: string): any[] {
 	].map((entity) => things.byEntity[entity]);
 }
 
+function thingsOfAll(sent: any[]): Things {
+	const things = thingsOf(sent[0].scene);
+
+	if (sent.some((each) => !things.entities.has(each))) {
+		throw new Error("Unable to move a thing with no name.");
+	}
+
+	return things;
+}
+
 // At `speed`, in pixels a second as Phaser has it, or there by the next frame. A match's units go at their kind's unless
 // it's said. Several go together, each to a place of its own.
 export function moveTo(thing, x: number, y: number, speed?: number) {
@@ -101,15 +114,11 @@ export function moveTo(thing, x: number, y: number, speed?: number) {
 		return;
 	}
 
-	const things = thingsOf(sent[0].scene);
+	const things = thingsOfAll(sent);
 	const [entity] = sent.map((each) => things.entities.get(each));
 
-	if (sent.some((each) => !things.entities.has(each))) {
-		throw new Error("Unable to move a thing with no name.");
-	}
-
-	if (things.send !== undefined) {
-		things.send(sent, x, y, speed);
+	if (things.orders !== undefined) {
+		things.orders.send(sent, x, y, { "speed": speed });
 
 		return;
 	}
@@ -122,6 +131,35 @@ export function moveTo(thing, x: number, y: number, speed?: number) {
 	things.order.x[entity] = x;
 	things.order.y[entity] = y;
 	things.order.speed[entity] = speed;
+}
+
+// There once it's been where it's going, and everywhere else it was already told to go next.
+export function thenMoveTo(thing, x: number, y: number) {
+	const sent = [thing].flat();
+
+	if (sent.length > 0) {
+		const { orders } = thingsOfAll(sent);
+
+		if (orders === undefined) {
+			throw new Error("Not yet implemented.");
+		}
+
+		orders.send(sent, x, y, { "isNext": true });
+	}
+}
+
+export function stop(thing) {
+	const told = [thing].flat();
+
+	if (told.length > 0) {
+		const { orders } = thingsOfAll(told);
+
+		if (orders === undefined) {
+			throw new Error("Not yet implemented.");
+		}
+
+		orders.stop(told);
+	}
 }
 
 export function carryOutOrders(scene, delta = 0) {
@@ -146,9 +184,9 @@ export function carryOutOrders(scene, delta = 0) {
 	}
 }
 
-// What a match (util/match) does with a scene: a rule's orders go to `send`, not straight to its things.
-export function sendOrders(scene, send: (things: any[], x: number, y: number, speed?: number) => void) {
-	thingsOf(scene).send = send;
+// What a match (util/match) does with a scene: a rule's orders go to it, not straight to its things.
+export function sendOrders(scene, orders: Orders) {
+	thingsOf(scene).orders = orders;
 }
 
 // A thing out of sight is on the scene still, and no rule finds it.

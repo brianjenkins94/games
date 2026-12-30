@@ -15,7 +15,8 @@ import { Watcher } from "./stuck";
 
 type Tile = [column: number, row: number, kind?: string];
 
-export interface Order { "at": number; "side"?: number; "units": number[]; "to": Tile }
+// (to stop, if it isn't said where to)
+export interface Order { "at": number; "side"?: number; "units": number[]; "to"?: Tile; "isNext"?: boolean }
 
 // Where # blocks, whose units start where, and what they're told when, in ticks.
 export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "orders": Order[]; "ticks": number }
@@ -337,6 +338,91 @@ export const scenes: Scene[] = [
 		"ticks": 1200
 	},
 	{
+		"name": "there, and then there",
+		"map": rows(24, 16),
+		"sides": [
+			block([1, 6], 9, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(9),
+				"to": [18, 8]
+			},
+			...([
+				[18, 13],
+				[2, 13]
+			] as Tile[]).map((to) => ({
+				"at": 2,
+				"units": every(9),
+				"to": to,
+				"isNext": true
+			}))
+		],
+		"ticks": 600
+	},
+	{
+		"name": "stopped on the way",
+		"map": rows(24, 16),
+		"sides": [
+			block([1, 6], 9, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(9),
+				"to": [20, 8]
+			},
+			{
+				"at": 2,
+				"units": every(9),
+				"to": [4, 2],
+				"isNext": true
+			},
+			{
+				"at": 100,
+				"units": every(9)
+			}
+		],
+		"ticks": 300
+	},
+	{
+		"name": "through a gap and back, and stopped in it",
+		"map": wall,
+		"sides": [
+			block([2, 4], 6, 3)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [16, 6]
+			},
+			{
+				"at": 2,
+				"units": every(6),
+				"to": [3, 2],
+				"isNext": true
+			},
+			{
+				"at": 130,
+				"units": every(6)
+			},
+			{
+				"at": 200,
+				"units": every(3),
+				"to": [17, 10]
+			},
+			{
+				"at": 201,
+				"units": every(3),
+				"to": [3, 9],
+				"isNext": true
+			}
+		],
+		"ticks": 1200
+	},
+	{
 		"name": "closing up",
 		"map": rows(24, 24),
 		"sides": [
@@ -535,6 +621,46 @@ export const scenes: Scene[] = [
 				"side": 1,
 				"units": every(12),
 				"to": [5, 10]
+			}
+		],
+		"ticks": 1000
+	},
+	{
+		"name": "two sides past each other, and back",
+		"map": rows(30, 16),
+		"sides": [
+			block([3, 5], 6, 2),
+			block([20, 6], 6, 2)
+		],
+		"orders": [
+			{
+				"at": 1,
+				"units": every(6),
+				"to": [22, 7]
+			},
+			{
+				"at": 2,
+				"units": every(6),
+				"to": [6, 12],
+				"isNext": true
+			},
+			{
+				"at": 1,
+				"side": 1,
+				"units": every(6),
+				"to": [6, 7]
+			},
+			{
+				"at": 2,
+				"side": 1,
+				"units": every(6),
+				"to": [24, 3],
+				"isNext": true
+			},
+			{
+				"at": 90,
+				"side": 1,
+				"units": every(2)
 			}
 		],
 		"ticks": 1000
@@ -803,6 +929,14 @@ function startsOf({ sides }: Scene, ground: Ground): Start[][] {
 	}));
 }
 
+function tell(side: OwnSide, { isNext, to, units }: Order, ground: Ground) {
+	if (to === undefined) {
+		side.stop(units);
+	} else {
+		side.send(units, ground.middleOf(to[0], to[1]), { "isNext": isNext });
+	}
+}
+
 // Every side of a scene at once, which no page of a match has. Each sees the others' as a match would show them.
 export class Playing {
 	readonly faults = new Map<string, Fault>();
@@ -850,9 +984,9 @@ export class Playing {
 		this.places = this.sides.map((side) => side.places());
 		this.tick += 1;
 
-		for (const { at, side = 0, to, units } of this.scene.orders) {
-			if (at === this.tick) {
-				this.sides[side].send(units, this.ground.middleOf(to[0], to[1]), undefined);
+		for (const order of this.scene.orders) {
+			if (order.at === this.tick) {
+				tell(this.sides[order.side ?? 0], order, this.ground);
 			}
 		}
 
@@ -980,6 +1114,16 @@ if (isEntry(import.meta)) {
 				assert.ok(distance(column - 20, row - 20) < 14, tiles.join());
 			}
 		},
+		// (37 tiles by way of both, at 6 pixels a tick)
+		"there, and then there": function({ arrived, tiles }) {
+			assert.deepEqual(tiles, block([1, 12], 9, 3).map((tile) => tile.join(" ")));
+			assert.ok(arrived > 37 * 64 / 6 - 10 && arrived < 37 * 64 / 6 + 40, String(arrived));
+		},
+		// (past the middle of the tenth tile on by then, so they go on to the next, and not back)
+		"stopped on the way": function({ arrived, tiles }) {
+			assert.deepEqual(tiles, block([11, 7], 9, 3).map((tile) => tile.join(" ")));
+			assert.ok(arrived <= 100 + 64 / 6 + 5, String(arrived));
+		},
 		"closing up": ({ tiles }) => { assert.deepEqual(new Set(tiles), new Set(["12 12", "12 13", "13 12", "13 13"])); },
 		"a gap of one tile": ({ tiles }) => { assert.ok(tiles.every((tile) => Number(tile.split(" ")[0]) > 10), tiles.join()); },
 		// (13 tiles at 120 pixels a second, and no waiting about beside it)
@@ -1017,7 +1161,9 @@ if (isEntry(import.meta)) {
 		"two crowds head on": ["no nearer", "to and fro"],
 		"two groups head on": ["no nearer"],
 		"two sides head on": ["no nearer", "stopped short", "to and fro"],
-		"two sides head on in the open": ["no nearer", "to and fro"]
+		"two sides head on in the open": ["no nearer", "to and fro"],
+		// (another side's stood in the place of one that had made way, as it came back)
+		"two sides past each other, and back": ["stopped short"]
 	};
 	const goesAround = new Set([
 		"a gap that's plugged",
@@ -1112,9 +1258,9 @@ if (isEntry(import.meta)) {
 			const side = own[page];
 
 			while (side.isDue && seen[page].isShown) {
-				for (const { at, "side": whose = 0, to, units } of orders) {
-					if (whose === page && Math.ceil(at / CHECK) === side.latest + 1) {
-						side.send(units, ground.middleOf(to[0], to[1]));
+				for (const order of orders) {
+					if ((order.side ?? 0) === page && Math.ceil(order.at / CHECK) === side.latest + 1) {
+						tell(side, order, ground);
 					}
 				}
 
@@ -1184,7 +1330,7 @@ if (isEntry(import.meta)) {
 	}
 
 	const met = performance.now();
-	const meetSoon = new Set(["one place for two sides", "two sides head on", "two sides head on in the open"]);
+	const meetSoon = new Set(["one place for two sides", "two sides past each other, and back", "two sides head on", "two sides head on in the open"]);
 
 	// (not the whole of the long ones: what's in sight is asked in secret, which takes 12 ms a look)
 	// all at once, as they mostly wait for that

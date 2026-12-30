@@ -1,7 +1,7 @@
 import Phaser from "phaser";
 import { myTeam, seenAt } from "../../util/match";
 import { octagon } from "../../util/match/shape";
-import { moveTo } from "../../util/phaser/things";
+import { moveTo, stop, thenMoveTo } from "../../util/phaser/things";
 
 // How fast each goes, in pixels a second, how far it sees, in tiles, and how much room it takes, in pixels.
 export const kinds = {
@@ -27,6 +27,7 @@ const DIM = 0.5;
 const UNSEEN = 1;
 
 const TAP = 8;
+const [LEFT, RIGHT] = [0, 2];
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
 const EDGE = 24;
 const VIEW_SPEED = 1000;
@@ -53,22 +54,37 @@ function chooseUnits(scene, pointer) {
 	}
 }
 
+const chosenUnits = (scene) => scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
+
+// With shift, they go there once they've been everywhere they were already told to go.
 function sendUnits(scene, pointer) {
-	const chosen = scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
 	const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
 
-	moveTo(chosen, x, y);
+	if (pointer.event?.shiftKey) {
+		thenMoveTo(chosenUnits(scene), x, y);
+	} else {
+		moveTo(chosenUnits(scene), x, y);
+	}
 }
 
-// A drag chooses units, and so does a tap on one. A tap anywhere else sends those chosen there.
-export function followPointer(scene, pointer) {
-	const box = dragged(scene, pointer);
-	const tapped = scene.query(myTeam(scene)).some((unit) => unit.getBounds().contains(box.x, box.y));
+export function stopUnits(scene) {
+	stop(chosenUnits(scene));
+}
 
-	if (tapped || box.width > TAP || box.height > TAP) {
-		chooseUnits(scene, pointer);
-	} else {
+function isTapOnGround(scene, pointer) {
+	const box = dragged(scene, pointer);
+	const isOnUnit = scene.query(myTeam(scene)).some((unit) => unit.getBounds().contains(box.x, box.y));
+
+	return !isOnUnit && box.width <= TAP && box.height <= TAP;
+}
+
+// The left button chooses units, by a drag or on one, and the right one sends them. A finger is only ever the left one,
+// so where it taps the ground it sends them too.
+export function followPointer(scene, pointer) {
+	if (pointer.button === RIGHT || (pointer.wasTouch && isTapOnGround(scene, pointer))) {
 		sendUnits(scene, pointer);
+	} else if (pointer.button === LEFT) {
+		chooseUnits(scene, pointer);
 	}
 }
 
