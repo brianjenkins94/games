@@ -13,6 +13,15 @@ const pen = new Proxy({}, {
 			});
 		}
 
+		// (what's written takes no room)
+		if (property === "measureText") {
+			return () => ({
+				"actualBoundingBoxAscent": 0,
+				"actualBoundingBoxDescent": 0,
+				"width": 0
+			});
+		}
+
 		return nothing;
 	},
 	"set": () => true

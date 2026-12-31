@@ -82,7 +82,7 @@ class ObjectLayer {
 
 	// Those of one name together, in the order the names come.
 	get named(): { "id": number; "name": string; "texture": string }[] {
-		const objects = this.objects as { "gid": number; "id": number; "name": string }[];
+		const objects = (this.objects as { "gid"?: number; "id": number; "name": string }[]).filter(({ gid }) => gid !== undefined);
 
 		return [
 			...new Set(objects.map(({ name }) => name))
@@ -110,6 +110,28 @@ class ObjectLayer {
 		});
 	}
 
+	get texts(): { "name": string; "text": { "bold": boolean; "pixelsize": number; "text": string }; "x": number; "y": number }[] {
+		return (this.objects as any[]).filter(({ text }) => text !== undefined);
+	}
+
+	// Words of its own, as Tiled has them: a sign, say.
+	addText(name: string, x: number, y: number, words = "") {
+		this.objects.push({
+			"height": this.#tilemap.tileheight,
+			"id": this.objects.length + 1,
+			"name": name,
+			"rotation": 0,
+			"text": { "bold": true, "color": "#ffffff", "pixelsize": 22, "text": words },
+			"type": "",
+			"visible": true,
+			"width": this.#tilemap.tilewidth,
+			"x": x * this.#tilemap.tilewidth,
+			"y": y * this.#tilemap.tileheight
+		});
+
+		return this;
+	}
+
 	// (each by the name of its tileset, unless there's one for them all)
 	bitblt(dx: number, dy: number, source: (number | undefined)[][], name?: string) {
 		eachCell(source, (gid, column, row) => {
@@ -131,6 +153,16 @@ export function being(what: string, id = 0) {
 		"id": id,
 		"properties": [
 			{ "name": what, "type": "bool", "value": true }
+		]
+	};
+}
+
+// How much of something it has, as `being` says what it is.
+export function having(what: string, count: number, id = 0) {
+	return {
+		"id": id,
+		"properties": [
+			{ "name": what, "type": "int", "value": count }
 		]
 	};
 }
@@ -165,14 +197,14 @@ export class Tilemap {
 		this.tileheight = tileHeight;
 	}
 
-	addTileset(name: string, imagePath: string, tileProperties: ReturnType<typeof being>[] = [], columns = 1, rows = 1, spacing = 0) {
+	addTileset(name: string, imagePath: string, tileProperties: (ReturnType<typeof being> | ReturnType<typeof having>)[] = [], columns = 1, rows = 1, spacing = 0) {
 		const before = this.tilesets.at(-1);
 		const firstgid = before === undefined
 			? 1
 			: before.firstgid + before.tilecount;
 
 		for (const { id, properties } of tileProperties) {
-			if (properties.some(({ name, value }) => name === "blocks" && value)) {
+			if (properties.some(({ name, value }) => name === "blocks" && value === true)) {
 				this.#blocking.add(firstgid + id);
 			}
 		}
@@ -224,6 +256,33 @@ export class Tilemap {
 // What's particular to the things an object layer names.
 export type ThingConfig = Record<string, { "depth"?: number }>;
 
+const levels = new WeakMap<Phaser.Scene, { "thingConfig": ThingConfig; "tilesets": any[] }>();
+
+function given(thing, { thingConfig }: { "thingConfig": ThingConfig }) {
+	thing.setDepth(thingConfig[thing.name]?.depth ?? 0);
+	thing.scene.physics.add.existing(thing);
+
+	return thing;
+}
+
+// One more of a kind the level has a tile for, where another thing is, and all that its tile says it is.
+export function putAt(place, kind: string) {
+	const level = levels.get(place.scene);
+	const tileset = level.tilesets.find(({ name }) => name === kind);
+
+	if (tileset === undefined) {
+		throw new Error(`Unable to find a tile for "${kind}".`);
+	}
+
+	const thing = place.scene.add.sprite(place.x, place.y, kind).setName(kind);
+
+	for (const { name, value } of tileset.tiles.flatMap(({ properties }) => properties)) {
+		thing.setData(name, value);
+	}
+
+	return given(thing, level);
+}
+
 // Each tile layer is a thing by its own name, and so is each object, with a body for physics to ask about.
 export function load(
 	scene: Phaser.Scene,
@@ -231,6 +290,7 @@ export function load(
 	tilemapData: Tilemap,
 	thingConfig: ThingConfig = {}
 ) {
+	levels.set(scene, { "thingConfig": thingConfig, "tilesets": tilemapData.tilesets });
 	scene.cache.tilemap.add(levelName, {
 		"format": Phaser.Tilemaps.Formats.TILED_JSON,
 		"data": tilemapData
@@ -240,7 +300,7 @@ export function load(
 		scene.load.image(name, image);
 	}
 
-	scene.load.once("complete", function() {
+	function make() {
 		const map = scene.make.tilemap({ "key": levelName });
 
 		for (const { name } of tilemapData.tilesets) {
@@ -249,7 +309,7 @@ export function load(
 
 		for (const layer of tilemapData.layers) {
 			if (layer.type === "tilelayer") {
-				map.createLayer(layer.name, map.tilesets).setName(layer.name);
+				map.createLayer(layer.name, map.tilesets).setName(layer.name).setCollisionByProperty({ "blocks": true });
 
 				continue;
 			}
@@ -260,12 +320,27 @@ export function load(
 				continue;
 			}
 
-			for (const { id, name, texture } of layer.named) {
+			for (const { id, texture } of layer.named) {
 				for (const thing of map.createFromObjects(layer.name, { "id": id, "key": texture }) as any[]) {
-					thing.setDepth(thingConfig[name]?.depth ?? 0);
-					scene.physics.add.existing(thing);
+					given(thing, { "thingConfig": thingConfig });
 				}
 			}
+
+			for (const { name, "text": { bold, pixelsize, text }, x, y } of layer.texts) {
+				given(scene.add.text(x, y, text, {
+					"fontSize": `${String(pixelsize)}px`,
+					"fontStyle": bold
+						? "bold"
+						: ""
+				}).setName(name), { "thingConfig": thingConfig });
+			}
 		}
-	});
+	}
+
+	// (a scene that starts again has its pictures already, and Phaser says nothing of loading none)
+	if (scene.load.list.size === 0) {
+		make();
+	} else {
+		scene.load.once("complete", make);
+	}
 }

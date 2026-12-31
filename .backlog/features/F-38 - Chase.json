@@ -1,0 +1,10 @@
+{
+  "title": "Chase",
+  "why": "Get every coin before the ghosts get you. It's the second small game, made to find what the cards couldn't say (F-7): Dozer goes a square at a time when a key's pressed, and here things move freely and by themselves, touch, vanish, appear and are counted. So everything in its `rules.ts` is a card's, and it was put together by the cards' own code from empty functions, in 29 steps: 19 cards and 10 words chosen or typed. Its rules are Phaser's own calls where Phaser has one (`moveToObject`, `overlap`, `collide`, `incData`), and util/phaser/'s pieces where it hasn't (F-6). The red ghost is a ghost like the rest, by its tile, with a rule of its own that comes after theirs, which is how one thing differs from its kind. What ends the game goes first in game.ts's list, so it's judged by what's on the screen.",
+  "owns": [
+    "games/chase/"
+  ],
+  "needs": [
+    "F-6"
+  ]
+}

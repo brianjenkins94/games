@@ -1,15 +1,14 @@
 import type { SpanRef } from "@brianjenkins94/editor-api/annotations";
 import type { PaneAt, PaneBlank, PaneContent, PaneDrop, PaneItem } from "@brianjenkins94/editor-api/pane";
-import type { Box, Card, Edit, Holder, Range, Word } from "./read";
+import type { Box, Card, Holder, Range, Read, Word } from "./read";
 import { annotations } from "@brianjenkins94/editor-api/annotations";
 import { refreshPane } from "@brianjenkins94/editor-api/pane";
 import * as vscode from "vscode";
-import { kindsIn, readCards, wordsOf } from "./read";
-import { dropped, LIBRARY } from "./write";
+import { levelOf } from "./level";
+import { readCards, wordsOf } from "./read";
+import { changes, dropped, filled, LIBRARY } from "./write";
 
 const VIEW = "cards";
-
-type Read = ReturnType<typeof readCards>;
 
 // What's drawn, with the BABLR spans it's drawn by. An id is a card's statements' spans, so one with the same id is the same
 // card of the same code, or a function's name. `isPlaced` is whether BABLR can parse the file: nothing's changed while it can't.
@@ -19,11 +18,10 @@ function documentOf(uri: string): vscode.TextDocument | undefined {
 	return vscode.workspace.textDocuments.find((document) => document.uri.toString() === uri);
 }
 
-async function kindsBeside(document: vscode.TextDocument): Promise<string[]> {
+async function levelsBeside(document: vscode.TextDocument): Promise<string[]> {
 	const levels = await vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.joinPath(document.uri, ".."), "levels/**/*.ts"));
-	const texts = await Promise.all(levels.map(async (level) => new TextDecoder().decode(await vscode.workspace.fs.readFile(level))));
 
-	return texts.flatMap(kindsIn);
+	return Promise.all(levels.map(async (level) => new TextDecoder().decode(await vscode.workspace.fs.readFile(level))));
 }
 
 async function spansOf(document: vscode.TextDocument, ranges: Range[]): Promise<(SpanRef | undefined)[]> {
@@ -35,7 +33,7 @@ async function spansOf(document: vscode.TextDocument, ranges: Range[]): Promise<
 }
 
 async function readPlaced(document: vscode.TextDocument): Promise<Placed> {
-	const read = readCards(document.getText(), await kindsBeside(document));
+	const read = readCards(document.getText(), levelOf(await levelsBeside(document)));
 	const { boxes, cards } = read;
 	const spans = await spansOf(document, [
 		...boxes,
@@ -70,7 +68,7 @@ async function readPlaced(document: vscode.TextDocument): Promise<Placed> {
 }
 
 // What's changed is the code as it is now, by what was drawn of it. If that's gone, or no longer the same code, nothing is.
-async function change(uri: string, needed: (string | undefined)[], editsOf: (read: Placed, found: (Holder | undefined)[], text: string) => Edit[]): Promise<void> {
+async function change(uri: string, needed: (string | undefined)[], become: (text: string, read: Placed, found: (Holder | undefined)[]) => string): Promise<void> {
 	const document = documentOf(uri);
 	const version = document?.version;
 	const read = document === undefined
@@ -84,7 +82,7 @@ async function change(uri: string, needed: (string | undefined)[], editsOf: (rea
 
 	const edit = new vscode.WorkspaceEdit();
 
-	for (const { end, now, start } of editsOf(read, found, document.getText())) {
+	for (const { end, now, start } of changes(document.getText(), become(document.getText(), read, found))) {
 		edit.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), now);
 	}
 
@@ -94,11 +92,11 @@ async function change(uri: string, needed: (string | undefined)[], editsOf: (rea
 }
 
 async function fill(uri: string, id: string, index: number, now: string): Promise<void> {
-	await change(uri, [id], (_, [card]) => wordsOf(card as Card)[index].spots.map((spot) => ({ ...spot, "now": now })));
+	await change(uri, [id], (text, read, [card]) => filled(text, read, card as Card, index, now));
 }
 
 async function drop(uri: string, { block, entry, index, into }: PaneDrop): Promise<void> {
-	await change(uri, [block, into], (read, [card, holder], text) => dropped(text, read, { "card": card as Card, "entry": entry, "into": holder, "index": index }));
+	await change(uri, [block, into], (text, read, [card, holder]) => dropped(text, read, { "card": card as Card, "entry": entry, "into": holder, "index": index }));
 }
 
 function placeOf(document: vscode.TextDocument, { end, start }: Range, ref: SpanRef | undefined): PaneAt {
@@ -110,12 +108,14 @@ function placeOf(document: vscode.TextDocument, { end, start }: Range, ref: Span
 }
 
 function blankOf(word: Word, where: unknown[]): PaneBlank {
-	return word.typed === true
+	return word.choices === undefined
 		? {
 				"text": word.text,
 				"input": {
 					"value": word.text,
-					"submit": { "title": "Say this", "command": "cards.say", "arguments": where }
+					"submit": { "title": "Write this", "command": word.typed === "number"
+						? "cards.count"
+						: "cards.say", "arguments": where }
 				}
 			}
 		: {
@@ -216,6 +216,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		vscode.commands.registerCommand(`${VIEW}.paneView`, contentOf),
 		vscode.commands.registerCommand("cards.fill", fill),
 		vscode.commands.registerCommand("cards.say", async (uri: string, id: string, index: number, said: string) => fill(uri, id, index, JSON.stringify(said))),
+		vscode.commands.registerCommand("cards.count", async function(uri: string, id: string, index: number, said: string) {
+			if (!/^-?\d+(?:\.\d+)?$/u.test(said.trim())) {
+				throw new Error("That has to be a number.");
+			}
+
+			await fill(uri, id, index, said.trim());
+		}),
 		vscode.commands.registerCommand("cards.drop", drop)
 	);
 

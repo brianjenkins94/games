@@ -18,6 +18,15 @@
         "cd games/sc1 && exec npm run dev -- --port 5181"
       ],
       "port": 5181
+    },
+    {
+      "name": "chase",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd games/chase && exec npm run dev -- --port 5182"
+      ],
+      "port": 5182
     }
   ]
 }

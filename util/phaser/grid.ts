@@ -5,15 +5,16 @@ const { JustDown } = Phaser.Input.Keyboard;
 // The way to the next square, when an arrow key has just been pressed.
 export function arrowPressed(scene) {
 	const { down, left, right, up } = scene.input.keyboard.createCursorKeys();
+	const [{ "tilemap": { tileHeight, tileWidth } }] = scene.query("floor");
 
 	if (JustDown(up)) {
-		return { "x": 0, "y": -64 };
+		return { "x": 0, "y": -tileHeight };
 	} else if (JustDown(right)) {
-		return { "x": 64, "y": 0 };
+		return { "x": tileWidth, "y": 0 };
 	} else if (JustDown(down)) {
-		return { "x": 0, "y": 64 };
+		return { "x": 0, "y": tileHeight };
 	} else if (JustDown(left)) {
-		return { "x": -64, "y": 0 };
+		return { "x": -tileWidth, "y": 0 };
 	}
 
 	return undefined;

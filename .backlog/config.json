@@ -4,6 +4,7 @@
     "feature": "F"
   },
   "api": [
+    "games/chase/game.ts",
     "games/dozer/game.ts",
     "games/war2/game.ts",
     "packages/cards/extension.ts"

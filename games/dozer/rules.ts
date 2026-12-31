@@ -1,5 +1,5 @@
+import { arrowPressed, hasRoom, nextTo } from "../../util/phaser/grid";
 import { moveTo } from "../../util/phaser/things";
-import { arrowPressed, hasRoom, nextTo } from "./grid";
 
 export function movePlayer(scene) {
 	const arrow = arrowPressed(scene);
