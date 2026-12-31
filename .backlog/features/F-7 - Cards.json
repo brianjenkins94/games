@@ -16,6 +16,10 @@
       "text": "Where does the list of cards that can be put in come from? It's one list in write.ts, for every game, and one that uses a piece first imports it from util/phaser/. That's there for the games here. A game anywhere else has no util/, and pieces are to be put in a game and be its own, so bringing one in there means copying it. The list is 20 long, and shows a game that isn't on a grid the cards for one."
     },
     {
+      "id": "shared-cards",
+      "text": "Should a card be one idea, with what differs between games in its blanks? Two of the 19 are used by both Dozer and Chase, Say and Stop the game, as the rest are sentences made for one of them, so Dozer's were no help in making Chase (the user, 2026-12-31). One \"If there's [what] [where]\" could stand for something ahead, room ahead, touches and none left, one \"Move [who] [which way] [how far]\" for the three that move, and one \"When\" for the arrow keys and the seconds. That's about 12 cards, and Chase would use 5 of Dozer's 6. A menu would then have to offer only what fits the other blanks, and choosing from one could rewrite the whole line. Left for now (the user, 2026-12-31)."
+    },
+    {
       "id": "same-names",
       "text": "What happens when a card that finds something is dropped beside another that found the same, as two of \"If there's something ahead\" are? One from the list gets a name of its own, but one that's moved keeps its name, and the code then has it twice, which the editor marks as an error on the line and no card says."
     },
