@@ -1,0 +1,8 @@
+{
+  "title": "Being heard",
+  "why": "Units answer when they're chosen and sent, swords and arrows are heard, and there's music. Warcraft 2's own sounds and music are in the assets repository, and pre-cut played none of them.",
+  "parent": "F-4",
+  "needs": [
+    "F-19"
+  ]
+}

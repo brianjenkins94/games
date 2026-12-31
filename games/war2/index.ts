@@ -11,10 +11,14 @@ import { showPanel } from "./panel";
 const PUBLISHED = "https://brianjenkins94.github.io/games/war2/";
 
 const status = document.querySelector<HTMLElement>("#status");
+const ending = document.querySelector<HTMLElement>("#ending");
 const invitation = document.querySelector<HTMLInputElement>("#invitation");
 
 function showStatus(match: Match) {
-	const { code, fault, full, gone, hosting, team, waitingFor } = match;
+	const { code, fault, full, gone, hosting, lost, team, waitingFor } = match;
+	const hasLost = lost.includes(team);
+	// (the match goes on, for whoever's left to look around)
+	const isOver = hasLost || (team !== undefined && lost.length === game.teams.length - 1);
 
 	showControls(match, hosting);
 	status.textContent = team === undefined
@@ -25,7 +29,17 @@ function showStatus(match: Match) {
 			? ""
 			: ", and nobody else is here yet"}`;
 
-	if (waitingFor !== undefined) {
+	ending.textContent = !isOver
+		? ""
+		: hasLost
+			? "Defeat"
+			: "Victory";
+
+	if (isOver) {
+		status.textContent = `You're ${team}, and you've ${hasLost
+			? "lost"
+			: "won"}`;
+	} else if (waitingFor !== undefined) {
 		status.textContent = `Waiting for ${waitingFor}`;
 	} else if (gone.length > 0) {
 		status.textContent = `You're ${team}, and ${gone.join(" and ")} left`;

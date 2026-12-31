@@ -5,41 +5,58 @@ import { myTeam, progressOf, seenAt, siteAt } from "../../util/match";
 import { shapeOfBuilding } from "../../util/match/ground";
 import { named } from "../../util/match/history";
 import { octagon } from "../../util/match/shape";
-import { build, cancel, moveTo, stop, thenMoveTo, train } from "../../util/phaser/things";
+import { attack, attackTo, build, cancel, moveTo, stop, thenMoveTo, train } from "../../util/phaser/things";
 
 // How fast each goes, in pixels a second, how far it sees, in tiles, how much room it takes, in pixels, and how many seconds
-// it takes to make. A building is so many tiles across.
+// it takes to make. A building is so many tiles across. How each fights is Warcraft 2's: what a blow does before armour has
+// taken its part of what's basic, how far off, in tiles, how often, in ticks, and how many of them after it begins to. A
+// peasant only does as it's told to.
 export const kinds = {
 	"footman": {
 		"speed": 60,
 		"sight": 4,
 		"shape": octagon(32),
-		"time": 3
+		"time": 3,
+		"health": 60,
+		"armor": 2,
+		"attack": { "basic": 6, "piercing": 3, "range": 1, "every": 25, "lands": 9 }
 	},
 	"archer": {
 		"speed": 60,
 		"sight": 6,
 		"shape": octagon(32),
-		"time": 3.5
+		"time": 3.5,
+		"health": 40,
+		"armor": 0,
+		"attack": { "basic": 3, "piercing": 6, "range": 4, "every": 65, "lands": 10 }
 	},
 	"knight": {
 		"speed": 80,
 		"sight": 5,
 		"shape": octagon(32),
-		"time": 4.5
+		"time": 4.5,
+		"health": 90,
+		"armor": 4,
+		"attack": { "basic": 8, "piercing": 4, "range": 1, "every": 25, "lands": 9 }
 	},
 	"peasant": {
 		"speed": 60,
 		"sight": 4,
 		"shape": octagon(32),
-		"time": 2.25
+		"time": 2.25,
+		"health": 30,
+		"armor": 0,
+		"attack": { "basic": 3, "piercing": 2, "range": 1, "every": 25, "lands": 9 },
+		"isTimid": true
 	},
 	"farm": {
 		"speed": 0,
 		"sight": 4,
 		"size": 2,
 		"shape": shapeOfBuilding(2),
-		"time": 5
+		"time": 5,
+		"health": 400,
+		"armor": 20
 	},
 	"barracks": {
 		"speed": 0,
@@ -47,7 +64,9 @@ export const kinds = {
 		"size": 3,
 		"shape": shapeOfBuilding(3),
 		"time": 10,
-		"trains": ["footman", "archer", "knight"]
+		"trains": ["footman", "archer", "knight"],
+		"health": 800,
+		"armor": 20
 	},
 	"hall": {
 		"speed": 0,
@@ -55,7 +74,9 @@ export const kinds = {
 		"size": 4,
 		"shape": shapeOfBuilding(4),
 		"time": 12.75,
-		"trains": ["peasant"]
+		"trains": ["peasant"],
+		"health": 1200,
+		"armor": 20
 	}
 } satisfies Record<string, Kind>;
 
@@ -159,12 +180,25 @@ export function chooseUnits(scene, pointer) {
 
 export const chosenUnits = (scene) => scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
 
-// With shift, they go there once they've been everywhere they were already told to go.
-export function sendUnits(scene, pointer) {
+// Whoever of the others' is there, or the one in front where there are two.
+function foeAt(scene, x: number, y: number) {
+	const others = Object.keys(NAMES).filter((team) => team !== myTeam(scene)).flatMap((team) => scene.query(team));
+
+	return others.filter((each) => roomOf(each).contains(x, y)).sort((one, other) => Number(isBuilding(one)) - Number(isBuilding(other)) || other.y - one.y)[0];
+}
+
+// With shift, they go there once they've been everywhere they were already told to go. Sent to one of the others', they
+// attack it, and sent to fight, whoever they meet on the way.
+export function sendUnits(scene, pointer, isFighting = false) {
 	const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+	const foe = foeAt(scene, x, y);
 
 	if (pointer.event?.shiftKey) {
 		thenMoveTo(chosenUnits(scene), x, y);
+	} else if (foe !== undefined) {
+		attack(chosenUnits(scene), foe);
+	} else if (isFighting) {
+		attackTo(chosenUnits(scene), x, y);
 	} else {
 		moveTo(chosenUnits(scene), x, y);
 	}

@@ -1,3 +1,4 @@
+import type { Fight } from "./fight";
 import type { Life, Limits, Made } from "./history";
 import type { Body, Move, Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
@@ -12,8 +13,8 @@ const TOWARD = 4;
 export interface Held { "ticks": number; "left": number; "lookAt": number; "gaveUp": boolean }
 
 // One part of where it's told to go: its own place there, how fast, and which of the orders it's of, as those sent
-// together can trade places.
-export interface Leg { "to": Place; "order": number; "speed": number }
+// together can trade places. It may fight its way there.
+export interface Leg { "to": Place; "order": number; "speed": number; "isFighting"?: boolean }
 
 // What a building makes, the first in the making, and for how many ticks it has been. It sends each to its rally point.
 export interface Training { "queue": string[]; "spent": number; "rally"?: Place }
@@ -24,6 +25,9 @@ export interface Unit {
 	"body": Body;
 	// Which way it last went, one of eight.
 	"faces"?: number;
+	// How much of its health it has lost.
+	"hurt"?: number;
+	"fight"?: Fight;
 	"training"?: Training;
 	// Where it's going is what's left of its way, the last being its own place to stand. Each part is a move once it's begun.
 	// It may end up elsewhere than the place it was sent to, if that's taken or can't be got to.
@@ -61,6 +65,8 @@ export class Units {
 	readonly move: (Move | undefined)[] = [];
 	// Where it was sent on in this turn, for whoever sees it.
 	readonly moves: Move[][] = [];
+	readonly hurt: number[] = [];
+	readonly fight: Fight[] = [];
 	readonly training: Training[] = [];
 	readonly order = {
 		"speed": [] as number[],
@@ -131,6 +137,7 @@ export class Units {
 
 		if (what === "gone") {
 			this.setWay(entity, []);
+			this.move[entity] = undefined;
 			removeComponent(this.world, entity, this.position);
 			this.nearby.remove(entity);
 			this.buildingsNearby.remove(entity);
@@ -141,6 +148,13 @@ export class Units {
 
 	isGoing(entity: number): boolean {
 		return hasComponent(this.world, entity, this.way);
+	}
+
+	// Whether it stands and strikes, and so makes way for nobody.
+	isFighting(entity: number): boolean {
+		const { swing, target } = this.fight[entity];
+
+		return target !== undefined && swing !== undefined && !this.isGoing(entity);
 	}
 
 	wayOf(entity: number): Place[] {
@@ -206,6 +220,8 @@ export class Units {
 			"life": this.life[entity],
 			"body": this.bodyOf(entity),
 			"faces": this.faces[entity],
+			"hurt": this.hurt[entity],
+			"fight": inOrder(this.fight[entity]),
 			"training": this.training[entity],
 			"way": this.way[entity],
 			"speed": this.order.speed[entity],
@@ -222,7 +238,7 @@ export class Units {
 		}));
 	}
 
-	private add({ asks = 0, aside, body, cutOff = 0, faces = TOWARD, held, letsGo = 0, life, next = [], order = 0, sent, speed, still = 0, stood = false, training = { "queue": [], "spent": 0 }, way }: Unit, number: number): number {
+	private add({ asks = 0, aside, body, cutOff = 0, faces = TOWARD, fight = {}, held, hurt = 0, letsGo = 0, life, next = [], order = 0, sent, speed, still = 0, stood = false, training = { "queue": [], "spent": 0 }, way }: Unit, number: number): number {
 		const entity = addEntity(this.world);
 
 		this.numbered[number] = entity;
@@ -244,6 +260,8 @@ export class Units {
 		}
 
 		this.moves[entity] = [];
+		this.hurt[entity] = hurt;
+		this.fight[entity] = fight;
 		this.training[entity] = training;
 		this.order.speed[entity] = speed;
 		this.order.sent[entity] = sent;
@@ -259,6 +277,17 @@ export class Units {
 
 		return entity;
 	}
+}
+
+// (as it's written out, whatever was settled first)
+function inOrder({ goal, hasStrayed, isTold, swing, target }: Fight): Fight {
+	return {
+		"target": target,
+		"isTold": isTold,
+		"goal": goal,
+		"hasStrayed": hasStrayed,
+		"swing": swing
+	};
 }
 
 if (isEntry(import.meta)) {

@@ -1,0 +1,8 @@
+{
+  "title": "Holding ground and patrolling",
+  "why": "Units stand their ground, striking only who comes in reach, or go to and fro between two places and fight whoever they meet. Both were on pre-cut's card and did nothing (games/war2/src/ui/abilities.ts there).",
+  "parent": "F-4",
+  "needs": [
+    "F-8"
+  ]
+}

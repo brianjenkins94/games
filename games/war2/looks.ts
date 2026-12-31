@@ -1,5 +1,5 @@
 import { isEntry } from "@brianjenkins94/util/env";
-import { progressOf } from "../../util/match";
+import { progressOf, swingOf, ticksOf } from "../../util/match";
 import { facing, TICK } from "../../util/match/simulation";
 import { level } from "./levels";
 import { isBuilding, kinds } from "./rules";
@@ -25,6 +25,7 @@ const ICONS = {
 		"hall": 40,
 		"barracks": 42,
 		"move": 83,
+		"attack": 116,
 		"build": 87,
 		"cancel": 91,
 		"stop": 164
@@ -38,6 +39,7 @@ const ICONS = {
 		"hall": 41,
 		"barracks": 43,
 		"move": 84,
+		"attack": 119,
 		"build": 87,
 		"cancel": 91,
 		"stop": 167
@@ -69,23 +71,66 @@ const WALK = [
 const RIDE = [0, 1, 1, 1, 2, 2, 3, 3, 3, 4, 4, 0];
 const LUMBER = [0, 0, 1, 1, 2, 2, 0, 0, 3, 3, 4, 4, 0];
 
-interface Look { "sheet": string; "wide": number; "walk"?: number[] }
+// Which row it is for how many ticks, one after another, as it strikes, and as it falls.
+type Rows = [row: number, ticks: number][];
+
+const STRIKE: Rows = [[5, 3], [6, 3], [7, 3], [8, 5]];
+const SHOOT: Rows = [[5, 10], [6, 10]];
+const HURL: Rows = [[5, 3], [6, 3], [7, 3], [8, 12]];
+const CHOP: Rows = [[5, 3], [6, 3], [7, 3], [8, 5], [9, 3], [5, 8]];
+const FALL: Rows = [[9, 3], [10, 3], [11, 100]];
+const FALL_SOONER: Rows = [[7, 3], [8, 3], [9, 100]];
+const FALL_LATER: Rows = [[10, 3], [11, 3], [12, 100]];
+// (a rider's bones are on its own sheet)
+const FALL_WHOLE: Rows = [[9, 3], [10, 3], [11, 100], [12, 200], [13, 200]];
+
+function rowAt(rows: Rows, ticks: number): number | undefined {
+	let left = ticks;
+
+	return ticks < 0
+		? undefined
+		: rows.find(function([, each]) {
+			left -= each;
+
+			return left < 0;
+		})?.[0];
+}
+
+// What's thrown goes so many pixels a tick. An axe turns over as it goes, a row at a time.
+interface Missile { "sheet": string; "wide": number; "rows": number }
+
+const MISSILE_SPEED = 16;
+const ARROW: Missile = { "sheet": new URL("./assets/graphics/missiles/arrow.png", import.meta.url).toString(), "wide": 40, "rows": 1 };
+const AXE: Missile = { "sheet": new URL("./assets/graphics/missiles/axe.png", import.meta.url).toString(), "wide": 32, "rows": 3 };
+
+// What's left of whoever has fallen, first of each people's own and then the same for both, and of a building.
+const CORPSES = new URL("./assets/graphics/neutral/units/corpses.png", import.meta.url).toString();
+const BONES: Record<string, Rows> = {
+	"blue": [[0, 200], [2, 200], [3, 200], [4, 200], [5, 200]],
+	"red": [[1, 200], [2, 200], [3, 200], [4, 200], [5, 200]]
+};
+const RUBBLE = buildingsOf("neutral", "destroyed_site");
+const RUINS: Rows = [[0, 200], [1, 200]];
+const EXPLOSION = new URL("./assets/graphics/missiles/explosion.png", import.meta.url).toString();
+const EXPLODES: Rows = Array.from({ "length": 16 }, (_, picture) => [picture, 2]);
+
+interface Look { "sheet": string; "wide": number; "walk"?: number[]; "strikes"?: Rows; "falls"?: Rows; "missile"?: Missile }
 
 const LOOKS: Record<string, Record<string, Look>> = {
 	"blue": {
-		"footman": { "sheet": unitsOf("human", "footman"), "wide": 72, "walk": WALK },
-		"archer": { "sheet": unitsOf("human", "elven_archer"), "wide": 72, "walk": WALK },
-		"knight": { "sheet": unitsOf("human", "knight"), "wide": 72, "walk": RIDE },
-		"peasant": { "sheet": unitsOf("human", "peasant"), "wide": 72, "walk": WALK },
+		"footman": { "sheet": unitsOf("human", "footman"), "wide": 72, "walk": WALK, "strikes": STRIKE, "falls": FALL },
+		"archer": { "sheet": unitsOf("human", "elven_archer"), "wide": 72, "walk": WALK, "strikes": SHOOT, "falls": FALL_SOONER, "missile": ARROW },
+		"knight": { "sheet": unitsOf("human", "knight"), "wide": 72, "walk": RIDE, "strikes": STRIKE, "falls": FALL_WHOLE },
+		"peasant": { "sheet": unitsOf("human", "peasant"), "wide": 72, "walk": WALK, "strikes": CHOP, "falls": FALL_LATER },
 		"farm": { "sheet": buildingsOf("human", "farm"), "wide": 64 },
 		"barracks": { "sheet": buildingsOf("human", "barracks"), "wide": 96 },
 		"hall": { "sheet": buildingsOf("human", "town_hall"), "wide": 128 }
 	},
 	"red": {
-		"footman": { "sheet": unitsOf("orc", "grunt"), "wide": 72, "walk": WALK },
-		"archer": { "sheet": unitsOf("orc", "troll_axethrower"), "wide": 72, "walk": WALK },
-		"knight": { "sheet": unitsOf("orc", "ogre"), "wide": 72, "walk": LUMBER },
-		"peasant": { "sheet": unitsOf("orc", "peon"), "wide": 72, "walk": WALK },
+		"footman": { "sheet": unitsOf("orc", "grunt"), "wide": 72, "walk": WALK, "strikes": STRIKE, "falls": FALL },
+		"archer": { "sheet": unitsOf("orc", "troll_axethrower"), "wide": 72, "walk": WALK, "strikes": HURL, "falls": FALL, "missile": AXE },
+		"knight": { "sheet": unitsOf("orc", "ogre"), "wide": 72, "walk": LUMBER, "strikes": STRIKE, "falls": FALL_WHOLE },
+		"peasant": { "sheet": unitsOf("orc", "peon"), "wide": 72, "walk": WALK, "strikes": CHOP, "falls": FALL_LATER },
 		"farm": { "sheet": buildingsOf("orc", "pig_farm"), "wide": 64 },
 		"barracks": { "sheet": buildingsOf("orc", "barracks"), "wide": 96 },
 		"hall": { "sheet": buildingsOf("orc", "great_hall"), "wide": 128 }
@@ -127,6 +172,16 @@ function looksOf(team: string): [name: string, look: Look][] {
 export function loadLooks(scene) {
 	for (const sheet of new Set(Object.keys(LOOKS).flatMap(looksOf).map(([, look]) => look.sheet))) {
 		scene.load.image(sheet, sheet);
+	}
+
+	for (const [sheet, wide] of [
+		[ARROW.sheet, ARROW.wide],
+		[AXE.sheet, AXE.wide],
+		[CORPSES, 72],
+		[RUBBLE, 64],
+		[EXPLOSION, 64]
+	] as const) {
+		scene.load.spritesheet(sheet, sheet, { "frameWidth": wide, "frameHeight": wide });
 	}
 
 	scene.load.image(ICONS_SHEET, ICONS_SHEET);
@@ -228,10 +283,15 @@ function goingOf(unit, now: number) {
 	return Object.assign(going, { "x": x, "y": y });
 }
 
-// (`by` how many times as big as it's drawn)
-export function showUnit(unit, now: number, by = 1) {
+// (which of the five ways a sheet has, and whether it's the other way round)
+const pictured = (way: number) => (way > TOWARD
+	? { "column": 8 - way, "isMirrored": true }
+	: { "column": way, "isMirrored": false });
+
+// (`by` how many times as big as it's drawn, and `struck` how many ticks ago it last began to strike)
+export function showUnit(unit, now: number, struck = -1, by = 1) {
 	const kind = unit.getData("kind");
-	const { walk } = LOOKS[unit.name][kind];
+	const { strikes, walk } = LOOKS[unit.name][kind];
 	const going = goingOf(unit, now);
 	const isStill = now - going.movedAt >= STILL_AFTER;
 
@@ -244,13 +304,126 @@ export function showUnit(unit, now: number, by = 1) {
 	// (by how far it's gone, so it keeps step at any speed the match goes)
 	const tick = Math.floor(walked / (kinds[kind].speed * TICK / 1000));
 	const row = isStill
-		? 0
+		? rowAt(strikes, struck) ?? 0
 		: walk[tick % walk.length];
-	const isMirrored = way > TOWARD;
+	const { column, isMirrored } = pictured(way);
 
-	unit.setTexture(`${unit.name} ${kind}`, row * AWAY_TO_TOWARD + (isMirrored
-		? 8 - way
-		: way)).setFlipX(isMirrored).setScale(by).setDepth(unit.y / LOWEST);
+	unit.setTexture(`${unit.name} ${kind}`, row * AWAY_TO_TOWARD + column).setFlipX(isMirrored).setScale(by).setDepth(unit.y / LOWEST);
+}
+
+// What each has in the air, by whoever threw it.
+const missiles = new WeakMap<object, Map<any, any>>();
+
+export function hideMissiles(scene) {
+	const thrown = missiles.get(scene) ?? new Map();
+
+	missiles.set(scene, thrown);
+
+	for (const [unit, missile] of thrown) {
+		missile.setVisible(false);
+
+		if (!unit.active) {
+			missile.destroy();
+			thrown.delete(unit);
+		}
+	}
+}
+
+// (from when it's let go of until it's there)
+export function showMissile(scene, unit, { ticks, to }: { "ticks": number; "to"?: { "x": number; "y": number } }) {
+	const kind = unit.getData("kind");
+	const { missile } = LOOKS[unit.name][kind];
+	const flown = ticks - kinds[kind].attack.lands;
+
+	if (missile === undefined || to === undefined || flown < 0) {
+		return;
+	}
+
+	const [dx, dy] = [to.x - unit.x, to.y - unit.y];
+	const part = flown * MISSILE_SPEED / Math.hypot(dx, dy);
+
+	if (part < 1) {
+		const thrown = missiles.get(scene);
+
+		if (!thrown.has(unit)) {
+			thrown.set(unit, scene.add.image(0, 0, missile.sheet));
+		}
+
+		const { column, isMirrored } = pictured(facing(dx, dy));
+
+		thrown.get(unit).setFrame(Math.floor(flown) % missile.rows * AWAY_TO_TOWARD + column).setFlipX(isMirrored).setPosition(unit.x + dx * part, unit.y + dy * part).setDepth(0.4).setVisible(true);
+	}
+}
+
+// Whoever has fallen, and what's left of them, each a picture of its own from then until it's gone.
+interface Fallen { "picture": any; "since": number; "parts": { "sheet": string; "rows": Rows; "column": number }[] }
+
+const fallen = new WeakMap<object, Fallen[]>();
+
+export function fall(scene, thing, ticks: number) {
+	const team = thing.name;
+	const kind = thing.getData("kind");
+	const add = (depth: number, parts: Fallen["parts"], isMirrored = false) => {
+		const picture = scene.add.image(thing.x, thing.y, parts[0].sheet, 0).setDepth(depth).setFlipX(isMirrored);
+
+		fallen.set(scene, [
+			...fallen.get(scene) ?? [],
+			{ "picture": picture, "since": ticks, "parts": parts }
+		]);
+	};
+
+	if (isBuilding(thing)) {
+		add(-0.5, [
+			{ "sheet": RUBBLE, "rows": RUINS, "column": 0 }
+		]);
+		add(0.4, [
+			{ "sheet": EXPLOSION, "rows": EXPLODES, "column": 0 }
+		]);
+
+		return;
+	}
+
+	const { falls } = LOOKS[team][kind];
+	const { column, isMirrored } = pictured(goings.get(thing)?.way ?? TOWARD);
+
+	// (under whoever's still standing)
+	add(-0.125, [
+		{ "sheet": `${team} ${kind}`, "rows": falls, "column": column },
+		...falls === FALL_WHOLE
+			? []
+			: [
+					{ "sheet": CORPSES, "rows": BONES[team], "column": column }
+				]
+	], isMirrored);
+}
+
+const lengthOf = (rows: Rows) => rows.reduce((sum, [, ticks]) => sum + ticks, 0);
+
+export function showFallen(scene, ticks: number) {
+	const left = (fallen.get(scene) ?? []).filter(function({ parts, picture, since }) {
+		let at = ticks - since;
+
+		for (const { column, rows, sheet } of parts) {
+			// (one that's been there since before what's drawn was)
+			const row = rowAt(rows, Math.max(0, at));
+
+			if (row !== undefined) {
+				picture.setTexture(sheet, sheet === EXPLOSION || sheet === RUBBLE
+					? row
+					: row * AWAY_TO_TOWARD + column);
+
+				return true;
+			}
+
+			at -= lengthOf(rows);
+		}
+
+		picture.destroy();
+
+		return false;
+	});
+
+	fallen.set(scene, left);
 }
 
 // A site is cleared, then built on, and is half of what it'll be from halfway.
@@ -271,12 +444,21 @@ function showBuilding(building, team: string) {
 }
 
 export function showLooks(scene) {
+	hideMissiles(scene);
+	showFallen(scene, ticksOf(scene));
+
 	for (const team of Object.keys(LOOKS)) {
 		for (const thing of scene.query(team)) {
 			if (isBuilding(thing)) {
 				showBuilding(thing, team);
 			} else {
-				showUnit(thing, scene.time.now);
+				const swing = swingOf(thing);
+
+				showUnit(thing, scene.time.now, swing?.ticks);
+
+				if (swing !== undefined) {
+					showMissile(scene, thing, swing);
+				}
 			}
 		}
 	}

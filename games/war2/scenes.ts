@@ -8,7 +8,7 @@ import { createScene } from "../../util/phaser/scene";
 import { control, showControls } from "./controls";
 import { make, teams } from "./game";
 import { field } from "./levels/field";
-import { loadLooks, paintLooks, showUnit } from "./looks";
+import { fall, hideMissiles, loadLooks, paintLooks, showFallen, showMissile, showUnit } from "./looks";
 
 // (as long as this at most is made up at once, for a page that was hidden)
 const AT_MOST = 250;
@@ -17,7 +17,11 @@ const AT_MOST = 250;
 const DRAWN = {
 	"walker": "footman",
 	"rider": "knight",
-	"wagon": "knight"
+	"wagon": "knight",
+	"fighter": "footman",
+	"shooter": "archer",
+	"worker": "peasant",
+	"hut": "farm"
 };
 
 const here = new URL(location.href);
@@ -47,7 +51,7 @@ let pen;
 // Each side's by its number, and who it's of.
 const things = teams.map((): { "who": string; "thing": any }[] => []);
 
-function thingOf(scene, side: number, number: number, { life }: Unit) {
+function thingOf(scene, side: number, number: number, { hurt, life }: Unit) {
 	const { at, kind } = life;
 	const who = isThere(life)
 		? `${kind} ${String(at)}`
@@ -55,6 +59,10 @@ function thingOf(scene, side: number, number: number, { life }: Unit) {
 	const before = things[side][number];
 
 	if (before?.who !== who) {
+		if (life.gone !== undefined && hurt > 0 && before?.thing !== undefined) {
+			fall(scene, before.thing, playing.tick);
+		}
+
 		before?.thing?.destroy();
 		things[side][number] = {
 			"who": who,
@@ -116,6 +124,15 @@ function update(scene, time: number, delta: number) {
 	}
 
 	pen.clear();
+	hideMissiles(scene);
+
+	// (a tick behind, on the way from the last to this one)
+	const part = played.paused || playing.over
+		? 1
+		: since / TICK;
+	const ticks = playing.tick - 1 + part;
+
+	showFallen(scene, ticks);
 
 	for (const [side, units] of playing.units.entries()) {
 		for (const [unit, each] of units.entries()) {
@@ -128,16 +145,21 @@ function update(scene, time: number, delta: number) {
 
 			// (one that's just been made is where it is)
 			const before = playing.before[side][unit] ?? body;
-			// (a tick behind, on the way from the last to this one)
-			const part = played.paused || playing.over
-				? 1
-				: since / TICK;
 			const [x, y] = (["x", "y"] as const).map((axis) => (before[axis] + (body[axis] - before[axis]) * part) / FP);
 
 			thing.setPosition(x, y).setAlpha(0.35 + 0.65 * Math.floor(playing.progressOf(side, unit)?.part ?? 1));
 
 			if (kinds[kind].size === undefined) {
-				showUnit(thing.setData("faces", each.faces), scene.time.now, 2 * kinds[kind].shape.w / FP / wide);
+				const swing = each.fight?.swing;
+				const struck = swing === undefined
+					? undefined
+					: ticks - swing.at;
+
+				showUnit(thing.setData("faces", each.faces), scene.time.now, struck, 2 * kinds[kind].shape.w / FP / wide);
+
+				if (swing !== undefined) {
+					showMissile(scene, thing, { "ticks": struck, "to": { "x": swing.to.x / FP, "y": swing.to.y / FP } });
+				}
 			}
 
 			pen.lineStyle(playing.faults.has(`${String(side)} ${String(unit)}`)

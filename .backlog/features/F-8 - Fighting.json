@@ -1,8 +1,22 @@
 {
   "title": "Fighting",
-  "why": "Units attack what's near, or what they're sent at, lose health and die, and a side with nothing left has lost. Pre-cut war2 never had any of it. It works on the open field there is now, so it needs no pathing first, and the referee plays every side, so it has everyone's health and decides each hit, which neither page can for the other (F-31). A thing's health is the first data of its own a rule keeps, so how a rule says it is decided here (the editor's F-268, data), and a match has to tell everyone a thing is gone, which it doesn't yet (F-3).",
-  "parent": "F-4",
+  "why": "Units attack who's near, or whoever they're sent at, lose health and die, and a side with nothing left has lost. Pre-cut war2 never had any of it, only the numbers and pictures, which are Warcraft 2's: health, armour, what a blow does and how often (rules.ts). A blow does what's basic less the armour, and what's piercing whatever the armour, and then from half to all of that, by a number worked out from the tick and who struck whom, so every page and the referee come to the same. A rule says `attack(unit, other)` and `attackTo(unit, x, y)`, and a scene hears `fell`. The right button on one of the other's attacks it, and Attack on the card (A, F-13) sends whoever's chosen to fight whoever they meet on the way, and go on after. Units that stand about go for who comes in sight: those who fight first, then those who don't, then buildings. Those sent somewhere go there, and only fight if an enemy in reach holds them up for a second and a half. Peasants fight only when told to. Each side works out whom its own strike, from what's in their sight. The referee, once it has played every side, takes all of a turn's blows at once, so nobody's go first, and tells each page only what its own lost (F-31). A side loses it as the next turn begins, so nothing is guessed at. Nobody is told how the other's units are, which would say what they can't see. An arrow lands when it's let go of, however far it flies, as what's drawn decides nothing. What falls is seen to, with bones and rubble after it, which are only drawn, so one who comes later doesn't see them. The scenes (F-28) are its test: a fight on the way, one that's passed by, archers behind footmen, a gap that's fought over, a building that's brought down, and 30 a side.",
+  "parent": "F-3",
+  "owns": [
+    "util/match/fight.ts"
+  ],
   "needs": [
-    "F-3"
+    "F-24",
+    "F-31"
+  ],
+  "questions": [
+    {
+      "id": "struck",
+      "text": "A peasant that's struck stands there. Warcraft 2's run or strike back, and one that's told to do nothing else might."
+    },
+    {
+      "id": "after",
+      "text": "Whoever has lost still sees what they had seen, and may only look around. They could watch the rest, or start again (F-30)."
+    }
   ]
 }

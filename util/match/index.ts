@@ -5,7 +5,7 @@ import type { Limits, Start } from "./history";
 import type { Keep, Kept } from "./keep";
 import type { Order } from "./orders";
 import type { Kept as KeptMatch, RefereeOptions, State } from "./referee";
-import type { OwnSide, Progress } from "./sides";
+import type { OtherSide, OwnSide, Progress } from "./sides";
 import type { Place } from "./simulation";
 import type { ToWorker } from "./worker";
 import { createHub, dataChannelTransport, joinLobby, pipe, portTransport } from "@brianjenkins94/hub";
@@ -125,6 +125,7 @@ export class Match {
 
 		sendOrders(scene, {
 			"send": (sent, x, y, how) => { this.send(sent, x, y, how); },
+			"attack": (told, other) => { this.attack(told, other); },
 			"stop": (told) => { this.stop(told); },
 			"build": (kind, x, y) => this.build(kind, x, y),
 			"train": (told, kind) => { this.train(told, kind); },
@@ -190,6 +191,11 @@ export class Match {
 		return this.player.state?.gone ?? [];
 	}
 
+	// Those with nothing left.
+	get lost(): string[] {
+		return this.player.state?.lost ?? [];
+	}
+
 	private get own(): OwnSide | undefined {
 		return this.player.own;
 	}
@@ -229,6 +235,42 @@ export class Match {
 							...progress,
 							"rally": { "x": progress.rally.x / FP, "y": progress.rally.y / FP }
 						};
+			}
+		}
+
+		return undefined;
+	}
+
+	get ticks(): number {
+		return this.own?.drawnAt ?? 0;
+	}
+
+	// (only a player's own say how they are)
+	healthOf(thing): { "left": number; "most": number } | undefined {
+		const number = this.own === undefined
+			? undefined
+			: this.numberOf(this.team, thing);
+
+		return number === undefined
+			? undefined
+			: this.own.healthOf(number);
+	}
+
+	// How many ticks ago one last struck, and at what place.
+	swingOf(thing): { "ticks": number; "to"?: { "x": number; "y": number } } | undefined {
+		for (const [team, side] of this.sides) {
+			const number = this.numberOf(team, thing);
+			const swing = number === undefined
+				? undefined
+				: side.swingOf(number);
+
+			if (swing !== undefined) {
+				return {
+					"ticks": this.own.drawnAt - swing.at,
+					"to": swing.to === undefined
+						? undefined
+						: { "x": swing.to.x / FP, "y": swing.to.y / FP }
+				};
 			}
 		}
 
@@ -410,7 +452,7 @@ export class Match {
 		}
 	}
 
-	private get sides(): [string, Pick<OwnSide, "progressOf">][] {
+	private get sides(): [string, Pick<OtherSide, "progressOf" | "swingOf">][] {
 		return [
 			...this.own === undefined
 				? []
@@ -453,12 +495,25 @@ export class Match {
 			...this.things[this.team].keys(),
 			...places.keys()
 		])) {
+			if (this.own.whoIs(number) === undefined && this.own.hasFallen(number)) {
+				this.fall(this.team, number);
+			}
+
 			const thing = this.thingOf(this.team, number, this.own.whoIs(number));
 			const place = places[number];
 
 			if (thing !== undefined && place !== undefined) {
 				Object.assign(thing, { "x": place.x / FP, "y": place.y / FP }).setData("faces", this.own.facingOf(number));
 			}
+		}
+	}
+
+	// (before it's gone from the scene, for whatever's to show it)
+	private fall(team: string, number: number) {
+		const { thing } = this.things[team].get(number) ?? {};
+
+		if (thing !== undefined) {
+			this.scene.events.emit("fell", thing);
 		}
 	}
 
@@ -562,10 +617,14 @@ export class Match {
 		this.scene.events.emit("joined");
 	}
 
-	private see(changes: { "team": string; "came": number[]; "went": number[] }[]) {
-		for (const { came, team, went } of changes) {
+	private see(changes: { "team": string; "came": number[]; "fell": number[]; "went": number[] }[]) {
+		for (const { came, fell, team, went } of changes) {
 			const side = this.player.others.get(team);
 			const goes = went.map((number) => this.things[team].get(number)?.kind);
+
+			for (const number of fell) {
+				this.fall(team, number);
+			}
 
 			for (const number of new Set([
 				...this.things[team].keys(),
@@ -678,6 +737,23 @@ export class Match {
 		if (units.length > 0) {
 			this.order({ "stop": units });
 			this.watching.log.debug(`${this.team} stops ${units.map((unit) => unit + 1).join(", ")}`);
+		}
+	}
+
+	// (nobody attacks their own, or one that's gone)
+	private attack(told: any[], other) {
+		const units = this.ownOf(told);
+
+		for (const team of this.player.others.keys()) {
+			const number = this.numberOf(team, other);
+
+			if (units.length > 0 && number !== undefined) {
+				this.order({
+					"attack": units,
+					"who": { "team": team, "unit": number }
+				});
+				this.watching.log.debug(`${this.team} has ${units.map((unit) => unit + 1).join(", ")} attack ${team}'s ${this.things[team].get(number).kind}`);
+			}
 		}
 	}
 
@@ -893,6 +969,19 @@ export function groundOf(scene): Ground | undefined {
 // How far up a building is, and what it's making.
 export function progressOf(thing): Progress | undefined {
 	return matches.get(thing.scene)?.progressOf(thing);
+}
+
+export function healthOf(thing) {
+	return matches.get(thing.scene)?.healthOf(thing);
+}
+
+export function swingOf(thing) {
+	return matches.get(thing.scene)?.swingOf(thing);
+}
+
+// How long the match has gone on for, as it's drawn, in ticks.
+export function ticksOf(scene): number {
+	return matches.get(scene)?.ticks ?? 0;
 }
 
 export function stepsLeft(thing): number {

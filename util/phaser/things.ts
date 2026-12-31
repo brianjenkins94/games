@@ -2,7 +2,8 @@ import { addComponent, addEntity, createWorld, query, removeComponent, removeEnt
 
 // What a rule can tell a match's units and buildings.
 export interface Orders {
-	"send": (things: any[], x: number, y: number, how: { "isNext"?: boolean; "speed"?: number }) => void;
+	"send": (things: any[], x: number, y: number, how: { "isNext"?: boolean; "isFighting"?: boolean; "speed"?: number }) => void;
+	"attack": (things: any[], other: any) => void;
 	"stop": (things: any[]) => void;
 	"build": (kind: string, x: number, y: number) => boolean;
 	"train": (things: any[], kind: string) => void;
@@ -156,6 +157,16 @@ function tell(thing, order: (orders: Orders, told: any[]) => void) {
 
 		order(orders, told);
 	}
+}
+
+// Wherever it goes, until it's gone. One left standing attacks whoever comes near by itself.
+export function attack(thing, other) {
+	tell(thing, (orders, told) => { orders.attack(told, other); });
+}
+
+// There, attacking whoever it meets on the way.
+export function attackTo(thing, x: number, y: number) {
+	tell(thing, (orders, sent) => { orders.send(sent, x, y, { "isFighting": true }); });
 }
 
 export function stop(thing) {

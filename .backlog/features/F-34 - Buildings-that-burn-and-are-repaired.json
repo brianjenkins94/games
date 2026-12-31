@@ -1,0 +1,9 @@
+{
+  "title": "Buildings that burn and are repaired",
+  "why": "A building that's lost half its health burns, so a player sees how it is, and a peasant repairs it. Warcraft 2 has both, and pictures for the fire. Repair was on pre-cut's card and did nothing.",
+  "parent": "F-4",
+  "needs": [
+    "F-8",
+    "F-10"
+  ]
+}

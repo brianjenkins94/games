@@ -9,6 +9,7 @@ import type { Fault } from "./stuck";
 import type { Unit } from "./units";
 import { isEntry } from "@brianjenkins94/util/env";
 import { isSeen, tilesSeen } from "./explored";
+import { lossesOf } from "./fight";
 import { groundOf, shapeOfBuilding, siteNear } from "./ground";
 import { CHECK, isThere } from "./history";
 import { gap, octagon } from "./shape";
@@ -18,8 +19,9 @@ import { Watcher } from "./stuck";
 
 type Tile = [column: number, row: number, kind?: string];
 
-// (to stop, if it isn't said where to, or what to build there, or what to train or call off)
-export interface Told { "at": number; "side"?: number; "units"?: number[]; "to"?: Tile; "isNext"?: boolean; "build"?: string; "train"?: string; "cancel"?: number | "last" }
+// (to stop, if it isn't said where to, or what to build there, or whom of the other side's to attack, or what to train or
+// call off)
+export interface Told { "at": number; "side"?: number; "units"?: number[]; "to"?: Tile; "isNext"?: boolean; "isFighting"?: boolean; "attack"?: number; "build"?: string; "train"?: string; "cancel"?: number | "last" }
 
 // Where # blocks, whose units start where, and what they're told when, in ticks.
 export interface Scene { "name": string; "map": string[]; "sides": Tile[][]; "orders": Told[]; "ticks": number }
@@ -43,6 +45,37 @@ export const kinds: Limits["kinds"] = {
 		"sight": 4,
 		"shape": octagon(64, 64, 16),
 		"time": 5
+	},
+	"fighter": {
+		"speed": 60,
+		"sight": 4,
+		"shape": octagon(32),
+		"health": 60,
+		"armor": 2,
+		"attack": { "basic": 6, "piercing": 3, "range": 1, "every": 25, "lands": 9 }
+	},
+	"shooter": {
+		"speed": 60,
+		"sight": 5,
+		"shape": octagon(32),
+		"health": 40,
+		"attack": { "basic": 3, "piercing": 6, "range": 4, "every": 65, "lands": 10 }
+	},
+	"worker": {
+		"speed": 60,
+		"sight": 4,
+		"shape": octagon(32),
+		"health": 30,
+		"attack": { "basic": 3, "piercing": 2, "range": 1, "every": 25, "lands": 9 },
+		"isTimid": true
+	},
+	"hut": {
+		"speed": 0,
+		"sight": 4,
+		"size": 2,
+		"shape": shapeOfBuilding(2),
+		"health": 40,
+		"armor": 20
 	},
 	"farm": {
 		"speed": 0,
@@ -1162,6 +1195,156 @@ export const scenes: Scene[] = [
 		],
 		"ticks": 700
 	},
+	{
+		"name": "a fight on the way",
+		"map": rows(30, 12),
+		"sides": [
+			block([2, 4], 9, 3).map(([column, row]): Tile => [column, row, "fighter"]),
+			block([14, 5], 4, 2).map(([column, row]): Tile => [column, row, "fighter"])
+		],
+		"orders": [
+			{
+				"at": 5,
+				"units": every(9),
+				"to": [26, 5],
+				"isFighting": true
+			}
+		],
+		"ticks": 1500
+	},
+	{
+		"name": "sent past a fight",
+		// (whoever shoots can't come after it)
+		"map": rows(30, 12, (column, row) => Math.max(Math.abs(column - 14), Math.abs(row - 7)) === 1),
+		"sides": [
+			[
+				[2, 5, "fighter"]
+			],
+			[
+				[14, 7, "shooter"]
+			]
+		],
+		"orders": [
+			{
+				"at": 5,
+				"units": [0],
+				"to": [26, 5]
+			}
+		],
+		"ticks": 400
+	},
+	{
+		"name": "shooters and fighters",
+		"map": rows(30, 12),
+		"sides": [
+			block([2, 4], 6, 2).map(([column, row], index): Tile => [column, row, index % 2 === 0
+				? "shooter"
+				: "fighter"]),
+			block([16, 4], 6, 2).map(([column, row], index): Tile => [column, row, index % 2 === 0
+				? "fighter"
+				: "shooter"])
+		],
+		"orders": [
+			{
+				"at": 5,
+				"units": every(6),
+				"to": [26, 5],
+				"isFighting": true
+			},
+			{
+				"at": 5,
+				"side": 1,
+				"units": every(6),
+				"to": [3, 5],
+				"isFighting": true
+			}
+		],
+		"ticks": 1600
+	},
+	{
+		"name": "a gap that's fought over",
+		"map": wall,
+		"sides": [
+			block([3, 5], 4, 2).map(([column, row]): Tile => [column, row, "fighter"]),
+			block([15, 5], 3, 2).map(([column, row]): Tile => [column, row, "fighter"])
+		],
+		"orders": [
+			{
+				"at": 5,
+				"units": every(4),
+				"to": [16, 6]
+			},
+			{
+				"at": 5,
+				"side": 1,
+				"units": every(3),
+				"to": [4, 6]
+			}
+		],
+		"ticks": 1800
+	},
+	{
+		"name": "a hut that's struck down",
+		"map": rows(20, 12),
+		"sides": [
+			[
+				[2, 2, "worker"],
+				[2, 5, "worker"],
+				[2, 8, "worker"]
+			],
+			[
+				[12, 5, "hut"],
+				[8, 2, "worker"]
+			]
+		],
+		"orders": [
+			// (as nobody sees it from there)
+			{
+				"at": 5,
+				"units": every(3),
+				"to": [9, 5]
+			},
+			{
+				"at": 200,
+				"units": every(3),
+				"attack": 0
+			},
+			{
+				"at": 900,
+				"units": [0],
+				"to": [13, 6]
+			}
+		],
+		"ticks": 1100
+	},
+	{
+		"name": "two crowds that fight",
+		"map": rows(40, 24),
+		"sides": [
+			block([2, 6], 30, 5).map(([column, row], index): Tile => [column, row, index % 5 > 2
+				? "fighter"
+				: "shooter"]),
+			block([33, 6], 30, 5).map(([column, row], index): Tile => [column, row, index % 5 > 1
+				? "shooter"
+				: "fighter"])
+		],
+		"orders": [
+			{
+				"at": 5,
+				"units": every(30),
+				"to": [35, 9],
+				"isFighting": true
+			},
+			{
+				"at": 5,
+				"side": 1,
+				"units": every(30),
+				"to": [4, 9],
+				"isFighting": true
+			}
+		],
+		"ticks": 1600
+	},
 	anywhere(1),
 	anywhere(2),
 	anywhere(3),
@@ -1188,10 +1371,17 @@ function startsOf({ sides }: Scene, ground: Ground): Record<string, Start[]> {
 	]));
 }
 
-function orderOf({ build, cancel, isNext, to, train, units }: Told, ground: Ground): Order {
+function orderOf({ attack, build, cancel, isFighting, isNext, side = 0, to, train, units }: Told, ground: Ground): Order {
 	const place = to === undefined
 		? undefined
 		: ground.middleOf(to[0], to[1]);
+
+	if (attack !== undefined) {
+		return {
+			"attack": units,
+			"who": { "team": String(1 - side), "unit": attack }
+		};
+	}
 
 	return build !== undefined
 		? { "build": build, "to": place }
@@ -1206,7 +1396,7 @@ function orderOf({ build, cancel, isNext, to, train, units }: Told, ground: Grou
 					}
 				: place === undefined
 					? { "stop": units }
-					: { "send": units, "to": place, "isNext": isNext };
+					: { "send": units, "to": place, "isNext": isNext, "isFighting": isFighting };
 }
 
 // Every side of a scene at once, which no page of a match has. Each sees the others' as a match would show them.
@@ -1292,9 +1482,20 @@ export class Playing {
 
 	// (what each goes by is how they all were as the last turn ended)
 	private look() {
-		const seen = this.sides.map((side, index) => Object.fromEntries([...this.sides.entries()].filter(([other]) => other !== index).map(([other, { own }]) => [
+		const losses = lossesOf(this.sides.map((side, index) => ({
+			"name": String(index),
+			"strikes": side.own.strikes,
+			"lives": side.own.all().map(({ life }) => life),
+			"numberOf": (unit) => unit
+		})), kinds);
+
+		for (const [index, side] of this.sides.entries()) {
+			side.lose(losses[index]);
+		}
+
+		const seen = this.sides.map((side, index) => Object.fromEntries([...this.sides.entries()].filter(([other]) => other !== index).map(([other, theirs]) => [
 			String(other),
-			shownTo(side, String(other), own, this.limits)
+			shownTo(side, String(other), theirs, this.limits)
 		])));
 
 		for (const [index, side] of this.sides.entries()) {
@@ -1354,7 +1555,9 @@ if (isEntry(import.meta)) {
 		}
 
 		for (const units of playing.units) {
-			for (const [index, { body, way }] of units.entries()) {
+			for (const [index, { body, way }] of [
+				...units.entries()
+			].filter(([, { life }]) => isThere(life))) {
 				assert.ok(way.length === 0 || standoffs.has(name), `${name}: ${String(index)} never got anywhere`);
 				assert.ok(way.length > 0 || (body.x % quarter === 0 && body.y % quarter === 0), `${name}: ${String(index)} is off the grid`);
 
@@ -1364,7 +1567,7 @@ if (isEntry(import.meta)) {
 		return {
 			"arrived": arrived,
 			"units": playing.units,
-			"offTiles": playing.units.flat().filter(({ life, way }) => way.length === 0 && kinds[life.kind].size === undefined).map(({ body, life }) => {
+			"offTiles": playing.units.flat().filter(({ life, way }) => isThere(life) && way.length === 0 && kinds[life.kind].size === undefined).map(({ body, life }) => {
 				const fits = ground.fitting(kinds[life.kind].shape);
 				const middle = fits.middleOf(...fits.tileAt(body));
 
@@ -1387,6 +1590,45 @@ if (isEntry(import.meta)) {
 			assert.deepEqual(thereIn(side).filter((kind) => kind === "farm"), ["farm"]);
 			assert.ok(side[8].life.up < 20, String(side[8].life.up));
 			assert.ok(side.slice(0, 8).every(({ body }) => body.x > 9 * 32 * FP));
+		},
+		"a fight on the way": function({ tiles, "units": [blue, red] }) {
+			assert.deepEqual([
+				thereIn(red),
+				thereIn(blue).length > 4
+			], [[], true]);
+			assert.ok(blue.every(({ life }, index) => !isThere(life) || Number(tiles[index].split(" ")[0]) >= 24), tiles.join());
+		},
+		"sent past a fight": function({ tiles, "units": [[blue], [red]] }) {
+			assert.equal(tiles[0], "26 5");
+			assert.ok(blue.hurt > 0 && red.hurt === 0);
+		},
+		"shooters and fighters": function({ "units": sides }) {
+			assert.equal(sides.filter((side) => thereIn(side).length === 0).length, 1);
+		},
+		// (neither was told to fight, and whoever's left has got through)
+		"a gap that's fought over": function({ tiles, "units": sides }) {
+			const columns = tiles.map((tile) => Number(tile.split(" ")[0]));
+
+			assert.ok(sides.some((side) => side.some(({ life }) => !isThere(life))));
+			assert.ok(sides.flat().every(({ life }, index) => !isThere(life) || (index < 4
+				? columns[index] > 12
+				: columns[index] < 8)), tiles.join());
+		},
+		// (and nobody who's timid does anything they weren't told to)
+		"a hut that's struck down": function({ tiles, "units": [blue, red] }) {
+			assert.deepEqual([
+				thereIn(red),
+				red[1].hurt,
+				blue.map(({ hurt }) => hurt)
+			], [
+				["worker"],
+				0,
+				[0, 0, 0]
+			]);
+			assert.equal(tiles[0], "13 6");
+		},
+		"two crowds that fight": function({ "units": sides }) {
+			assert.equal(sides.filter((side) => thereIn(side).length === 0).length, 1);
 		},
 		"off a building's ground": function({ "units": [side] }) {
 			assert.ok(side[9].life.up < 60, String(side[9].life.up));
@@ -1487,6 +1729,11 @@ if (isEntry(import.meta)) {
 	// (neither side makes way for the other, so in a gap too narrow to pass in they may hold each other up for good)
 	const standoffs = new Set(["two sides head on"]);
 	const known: Record<string, Fault[]> = {
+		// (whoever's behind waits for room beside someone to attack)
+		"a fight on the way": ["no nearer", "stopped short"],
+		"a gap that's fought over": ["no nearer", "stopped short", "to and fro"],
+		"shooters and fighters": ["no nearer", "stopped short"],
+		"two crowds that fight": ["no nearer", "stopped short", "to and fro"],
 		"a narrow way out to where they're sent": ["no nearer", "to and fro"],
 		// (another side's stood in its place as it came, and has gone since)
 		"anywhere, 4, mixed": ["no nearer", "stopped short"],
@@ -1529,7 +1776,9 @@ if (isEntry(import.meta)) {
 		};
 		// Where each side's were at each tick, by their numbers, and who was there as each turn ended.
 		const been: (Standing | undefined)[][][] = [[], []];
-		const were: Near[][][] = [[], []];
+		const were: (Near | undefined)[][][] = [[], []];
+		// Whoever wasn't told of though they were in sight, as they were falling.
+		const falling: { "side": number; "turn": number; "place": string }[] = [];
 		const chance = () => {
 			last = Math.imul(last, 48271) >>> 0;
 
@@ -1571,7 +1820,9 @@ if (isEntry(import.meta)) {
 			const { own } = pages[page];
 			const all = own.all();
 
-			were[page][own.latest] = own.near();
+			were[page][own.latest] = all.map(({ body, life }) => (isThere(life)
+				? nearOf(body, life, kinds)
+				: undefined));
 
 			for (const [back, places] of own["trail"].toReversed().entries()) {
 				been[page][own.latest * CHECK - back] = places.map(function(place, number) {
@@ -1599,17 +1850,23 @@ if (isEntry(import.meta)) {
 				"onSeen": function() {
 					const { own, state } = player;
 					const tiles = tilesSeen(own.eyes(), limits);
-					const inOrder = (places: Place[]) => places.map(({ x, y }) => `${String(x)} ${String(y)}`).sort();
-					const really = (were[1 - page][own.latest] ?? []).filter((near) => isSeen(tiles, near, limits));
+					const placed = ({ x, y }: Place) => `${String(x)} ${String(y)}`;
+					const inOrder = (places: Place[]) => places.map(placed).sort();
+					const really = (were[1 - page][own.latest] ?? []).filter((near) => near !== undefined && isSeen(tiles, near, limits));
 					const told = [
 						...player.others.values()
 					].flatMap((other) => other.near());
 
 					assert.equal(state.fault, undefined, `${name}: an honest side is thought to be another at ${String(time / TICK)}`);
+					const places = inOrder(told);
+					const untold = really.filter((near) => !places.includes(placed(near)));
+
+					falling.push(...untold.map((near) => ({ "side": 1 - page, "turn": own.latest, "place": placed(near) })));
+
 					// all that's in sight and nothing else, late or not
-					assert.deepEqual(inOrder(told), own.latest === 0
-						? inOrder(told)
-						: inOrder(really), `${name}: what's in sight at ${String(time / TICK)}`);
+					assert.deepEqual(places, own.latest === 0
+						? places
+						: inOrder(really.filter((near) => !untold.includes(near))), `${name}: what's in sight at ${String(time / TICK)}`);
 					count.turns += 1;
 					count.told += told.length;
 
@@ -1712,8 +1969,15 @@ if (isEntry(import.meta)) {
 			}
 		}
 
+		for (const { place, side, turn } of falling) {
+			const number = were[side][turn].findIndex((near) => near !== undefined && `${String(near.x)} ${String(near.y)}` === place);
+
+			assert.equal((were[side][turn + 1] ?? [])[number], undefined, `${name}: ${String(number)} wasn't told of at ${String(turn * CHECK)}`);
+		}
+
 		return {
 			...count,
+			"fell": pages.map(({ own }) => own.all().filter((_, number) => own.hasFallen(number)).length),
 			"ticks": played
 		};
 	}

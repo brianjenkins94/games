@@ -80,7 +80,8 @@ export function showFog(scene: Phaser.Scene, { height, tileheight, tilewidth, wi
 		// (past the edge of the map it's as it is at the edge)
 		const now = Array.from({ "length": across * down }, (_, at) => darknessAt(within(left + at % across, width), within(top + Math.floor(at / across), height)));
 
-		image.setPosition(left * tilewidth, top * tileheight);
+		// (on a whole pixel of the screen's, as a blitter's pictures are drawn with a line of the next one's where it's between two)
+		image.setPosition(Math.round(left * tilewidth - camera.scrollX) + camera.scrollX, Math.round(top * tileheight - camera.scrollY) + camera.scrollY);
 		rims.setPosition(image.x, image.y);
 
 		if (now.length === dark.length && now.every((each, at) => each === dark[at])) {

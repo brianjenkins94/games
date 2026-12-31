@@ -39,7 +39,7 @@ export interface PlayerOptions {
 	"onJoin"?: () => void;
 	// The referee had its side somewhere else.
 	"onRedone"?: () => void;
-	"onSeen"?: (changes: { "team": string; "came": number[]; "went": number[] }[]) => void;
+	"onSeen"?: (changes: { "team": string; "came": number[]; "fell": number[]; "went": number[] }[]) => void;
 }
 
 const nothingOf = (id: string): KeptSide => ({
@@ -325,12 +325,13 @@ export class Player {
 		this.options.onSeen?.([...this.others].map(([team, other]) => ({
 			"team": team,
 			"came": other.numbers.filter((number) => other.isInSight(number)),
+			"fell": [],
 			"went": []
 		})));
 		this.sayHere();
 	}
 
-	private hearSeen({ digests, id, others, turn }: Seen) {
+	private hearSeen({ digests, id, losses, others, turn }: Seen) {
 		const { part } = this;
 
 		if (id !== part?.id || (this.side !== undefined && (turn !== this.own.latest || turn !== this.heard + 1))) {
@@ -345,6 +346,8 @@ export class Player {
 		if (this.side === undefined) {
 			return;
 		}
+
+		this.side.lose(losses);
 
 		const changes = this.side.hear(others);
 

@@ -339,10 +339,7 @@ export class Ways {
 		const { ground } = this;
 		const wide = ground.tile * FP;
 		const [x, y] = [to.x, to.y].map((each) => Math.round(each / (wide / 4)) * (wide / 4));
-		const area = ground.areaOf(from);
-		const canHave = (place: Place) => ground.canStand(place)
-			&& taken.every((each) => gap({ ...place, "shape": ground.shape }, each) >= -SLACK * FP)
-			&& this.areasBetween(area, ground.areaOf(place)) !== undefined;
+		const canHave = this.canHave(from, taken);
 
 		for (let ring = 0; ring <= NEAR; ring += 1) {
 			const places: Place[] = [];
@@ -365,6 +362,26 @@ export class Ways {
 		}
 
 		return undefined;
+	}
+
+	// The nearest to where it is, of the middles of tiles about as far as that from another, that will do.
+	findBy(from: Place, { x, y }: Place, far: number, willDo: (place: Place) => boolean, taken: Standing[]): Place | undefined {
+		const { ground } = this;
+		const tiles = Math.ceil(far / (ground.tile * FP)) + 1;
+		const [column, row] = ground.tileAt({ "x": x, "y": y });
+		const places = Array.from({ "length": (2 * tiles + 1) ** 2 }, (_, index) => ground.middleOf(column - tiles + index % (2 * tiles + 1), row - tiles + Math.floor(index / (2 * tiles + 1))));
+
+		return places.filter(willDo).sort((one, other) => distance(one.x - from.x, one.y - from.y) - distance(other.x - from.x, other.y - from.y)).find(this.canHave(from, taken));
+	}
+
+	// Whether it can stand there, with nobody there, and get to it.
+	private canHave(from: Place, taken: Standing[]) {
+		const { ground } = this;
+		const area = ground.areaOf(from);
+
+		return (place: Place) => ground.canStand(place)
+			&& taken.every((each) => gap({ ...place, "shape": ground.shape }, each) >= -SLACK * FP)
+			&& this.areasBetween(area, ground.areaOf(place)) !== undefined;
 	}
 
 	canReach(from: Place, to: Place): boolean {

@@ -1,4 +1,5 @@
 import type { Transport } from "@brianjenkins94/hub";
+import type { Losses } from "./fight";
 import type { Near } from "./border";
 import type { Limits, Start } from "./history";
 import type { Order } from "./orders";
@@ -6,6 +7,7 @@ import type { Shown } from "./sides";
 import { isEntry } from "@brianjenkins94/util/env";
 import { TOUCHING } from "./border";
 import { digestOf } from "./digest";
+import { lossesOf } from "./fight";
 import { CHECK } from "./history";
 import { readOrder } from "./orders";
 import { gap } from "./shape";
@@ -50,6 +52,8 @@ export interface State {
 	"have"?: number;
 	"teams": string[];
 	"gone": string[];
+	// Those with nothing left.
+	"lost": string[];
 	"late"?: string;
 	"fault"?: string;
 	"speed": number;
@@ -58,8 +62,8 @@ export interface State {
 	"code"?: string;
 }
 
-// What a side sees as a turn ends, of each other. (one who only watches sees nothing yet)
-export interface Seen { "id": string; "turn": number; "others": Record<string, Shown[]>; "digests": Digests }
+// What a side sees as a turn ends, of each other, and what its own lost in it. (one who only watches sees nothing yet)
+export interface Seen { "id": string; "turn": number; "others": Record<string, Shown[]>; "losses": Losses; "digests": Digests }
 
 export type FromReferee = { "match": State } | { "seen": Seen } | { "yours": Written & { "digests": [turn: number, Digests][] } };
 
@@ -403,6 +407,17 @@ export class Referee {
 		this.latest = turn;
 		this.given = Math.max(0, this.given - CHECK);
 
+		const losses = lossesOf(teams.map((team) => ({
+			"name": team.name,
+			"strikes": team.side.own.strikes,
+			"lives": team.side.own.all().map(({ life }) => life),
+			"numberOf": (unit) => team.side.own.all().findIndex((_, number) => this.nameOf(team, number) === unit)
+		})), this.limits.kinds);
+
+		for (const { name, side } of teams) {
+			side.lose(losses[name]);
+		}
+
 		const seen = teams.map((team) => this.seenBy(team));
 
 		for (const [index, { side }] of teams.entries()) {
@@ -424,6 +439,7 @@ export class Referee {
 				"id": this.id,
 				"turn": turn,
 				"others": seen[index],
+				"losses": losses[team.name],
 				"digests": digests
 			});
 		}
@@ -446,7 +462,7 @@ export class Referee {
 	private seenBy({ side }: Team): Record<string, Shown[]> {
 		return Object.fromEntries(this.teams.filter((each) => each.side !== undefined && each.side !== side).map((each) => [
 			each.name,
-			shownTo(side, each.name, each.side.own, this.limits, (number) => this.nameOf(each, number))
+			shownTo(side, each.name, each.side, this.limits, (number) => this.nameOf(each, number))
 		]));
 	}
 
@@ -477,6 +493,7 @@ export class Referee {
 						"id": this.id,
 						"turn": this.latest,
 						"others": {},
+						"losses": {},
 						"digests": this.digests.get(this.latest)
 					}
 		} satisfies FromReferee);
@@ -513,6 +530,7 @@ export class Referee {
 			"from": this.from,
 			"teams": this.teams.filter(({ isExpected, player }) => player !== undefined || isExpected).map(({ name }) => name),
 			"gone": this.teams.filter((each) => (each.player !== undefined || each.isExpected) && this.isGone(each)).map(({ name }) => name),
+			"lost": this.teams.filter(({ side }) => side?.isOver === true).map(({ name }) => name),
 			// (a page may be as much as a turn after another by its own clock)
 			"late": this.late !== undefined && !this.paused && now - this.late.since >= HELD_UP + CHECK * TICK / this.speed
 				? this.late.team

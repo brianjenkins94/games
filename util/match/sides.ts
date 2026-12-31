@@ -1,4 +1,5 @@
 import type { Near } from "./border";
+import type { Foe, Losses, Strike, Swing, Target } from "./fight";
 import type { Ground } from "./ground";
 import type { Life, Limits, Start } from "./history";
 import type { Marched } from "./march";
@@ -8,7 +9,8 @@ import type { Unit } from "./units";
 import type { Eye, Site, Worked } from "./works";
 import { isEntry } from "@brianjenkins94/util/env";
 import { Explored, isSeen, tilesSeen } from "./explored";
-import { CHECK, isThere, lifeAtStart, ticksToMake } from "./history";
+import { Fights, isKilledBy } from "./fight";
+import { CHECK, healthOf, isThere, lifeAtStart, partOf, ticksToMake } from "./history";
 import { March } from "./march";
 import { FP, run, TICK } from "./simulation";
 import { Units } from "./units";
@@ -38,6 +40,7 @@ export class OwnSide {
 	text: string;
 
 	private readonly explored: Explored;
+	private readonly fights: Fights;
 	private readonly limits: Limits;
 	private readonly march: March;
 	private readonly units: Units;
@@ -49,12 +52,12 @@ export class OwnSide {
 	// What time it should be, in ticks, and where its units were at each of the last turn's.
 	private time: number;
 	private trail: (Place | undefined)[][];
-	private waits: boolean;
+	private isWaiting: boolean;
 
 	constructor(starts: Start[], limits: Limits, state?: OwnState) {
 		this.limits = limits;
 		this.tick = state?.tick ?? 0;
-		this.waits = state?.waits ?? false;
+		this.isWaiting = state?.waits ?? false;
 		this.units = new Units(state?.units ?? starts.map((start) => ({
 			"life": lifeAtStart(start, limits.kinds),
 			"body": { "x": start.x, "y": start.y },
@@ -74,6 +77,7 @@ export class OwnSide {
 
 		this.march = new March(known, this.units, state?.march);
 		this.works = new Works(known, this.units, this.march, (column, row) => this.seenAt(column, row) === "now", state?.works);
+		this.fights = new Fights(known, this.units, this.march);
 		this.ended = [];
 		this.explore();
 		this.ended = this.places();
@@ -82,6 +86,11 @@ export class OwnSide {
 			this.places()
 		];
 		this.text = JSON.stringify(this.state);
+	}
+
+	// Whether it stands still for the next turn.
+	get waits(): boolean {
+		return this.isWaiting;
 	}
 
 	get state(): OwnState {
@@ -98,6 +107,11 @@ export class OwnSide {
 	// As far as this side knows.
 	get ground(): Ground {
 		return this.explored.ground;
+	}
+
+	// What its units landed in the last turn.
+	get strikes(): Strike[] {
+		return this.fights.strikes;
 	}
 
 	// What's to be marked out as the next turn ends.
@@ -134,10 +148,34 @@ export class OwnSide {
 		this.time = this.drawnAt;
 	}
 
-	// With who's in sight of the others', and their buildings that have been.
-	startTurn(others: Near[] = [], buildings: Near[] = others.filter(({ site }) => site?.up !== undefined)) {
+	// With who's in sight of the others', their buildings that have been, who of them can be attacked, and what its own lost
+	// in the last.
+	startTurn(others: Near[] = [], buildings: Near[] = others.filter(({ site }) => site?.up !== undefined), foes: Foe[] = [], losses: Losses = {}) {
+		this.lose(losses);
 		this.works.startTurn(this.tick + 1, others, buildings, this.eyes());
 		this.march.startTurn(others);
+		this.fights.startTurn(this.tick, foes);
+	}
+
+	private lose(losses: Losses) {
+		const { buildings, hurt, life, numbered } = this.units;
+
+		for (const [number, lost] of Object.entries(losses)) {
+			const entity = numbered[number];
+
+			// (one that was called off meanwhile is gone already)
+			if (isThere(life[entity])) {
+				hurt[entity] += lost;
+
+				if (isKilledBy(hurt[entity], life[entity], this.limits.kinds, this.tick)) {
+					this.units.mark(entity, this.tick + 1, "gone");
+
+					if (buildings.includes(entity)) {
+						this.march.take(this.units.placeOf(entity));
+					}
+				}
+			}
+		}
 	}
 
 	// (one that's held has nobody come out)
@@ -154,14 +192,29 @@ export class OwnSide {
 		}
 	}
 
-	playTurn(others?: Near[], buildings?: Near[], isHeld = false) {
+	// Whether one falls as the next turn begins.
+	isFalling(number: number, losses: Losses): boolean {
+		const entity = this.units.numbered[number];
+
+		return losses[number] !== undefined && isKilledBy(this.units.hurt[entity] + losses[number], this.units.life[entity], this.limits.kinds, this.tick);
+	}
+
+	// Whether one's gone because it was struck down.
+	hasFallen(number: number): boolean {
+		const entity = this.units.numbered[number];
+		const life = this.units.life[entity];
+
+		return life?.gone !== undefined && isKilledBy(this.units.hurt[entity], life, this.limits.kinds, life.gone - 1);
+	}
+
+	playTurn({ buildings, foes, isHeld = false, losses, others }: { "others"?: Near[]; "buildings"?: Near[]; "foes"?: Foe[]; "losses"?: Losses; "isHeld"?: boolean } = {}) {
 		if (this.waits) {
 			this.comeTo(this.latest + 1);
 
 			return;
 		}
 
-		this.startTurn(others, buildings);
+		this.startTurn(others, buildings, foes, losses);
 
 		for (let tick = 0; tick < CHECK; tick += 1) {
 			this.step(isHeld);
@@ -171,7 +224,8 @@ export class OwnSide {
 	// To the end of a turn that it did nothing in, nor in any before it since its last.
 	comeTo(turn: number, waits = false) {
 		this.tick = turn * CHECK;
-		this.waits = waits;
+		this.isWaiting = waits;
+		this.fights.strikes = [];
 		this.text = JSON.stringify(this.state);
 	}
 
@@ -180,7 +234,9 @@ export class OwnSide {
 		if ("build" in order) {
 			return this.build(order.build, order.to);
 		} else if ("send" in order) {
-			this.send(order.send, order.to, { "isNext": order.isNext, "speed": order.speed });
+			this.send(order.send, order.to, { "isNext": order.isNext, "isFighting": order.isFighting, "speed": order.speed });
+		} else if ("attack" in order) {
+			this.attack(order.attack, order.who);
 		} else if ("stop" in order) {
 			this.stop(order.stop);
 		} else if ("train" in order) {
@@ -195,7 +251,7 @@ export class OwnSide {
 	// (at their kinds' speeds, if it isn't said)
 	//
 	// A building sends those it makes there.
-	send(units: number[], place: Place, how: { "isNext"?: boolean; "speed"?: number } = {}) {
+	send(units: number[], place: Place, how: { "isNext"?: boolean; "isFighting"?: boolean; "speed"?: number } = {}) {
 		const { buildings, entities, numbered, training } = this.units;
 		const sent = units.map((unit) => numbered[unit]);
 
@@ -203,11 +259,36 @@ export class OwnSide {
 			training[building].rally = place;
 		}
 
-		this.march.send(sent.filter((each) => entities.includes(each)), place, how);
+		const going = sent.filter((each) => entities.includes(each));
+
+		if (how.isNext !== true) {
+			this.fights.tell(going, {
+				"goal": how.isFighting === true
+					? place
+					: undefined
+			}, this.tick);
+		}
+
+		this.march.send(going, place, how);
+	}
+
+	// (it's known by what this side calls it)
+	attack(units: number[], who: Target) {
+		const sent = this.unitsOf(units);
+
+		this.march.stop(sent);
+		this.fights.attack(sent, who, this.tick);
 	}
 
 	stop(units: number[]) {
-		this.march.stop(units.map((unit) => this.units.numbered[unit]).filter((each) => this.units.entities.includes(each)));
+		const told = this.unitsOf(units);
+
+		this.fights.tell(told, {}, this.tick);
+		this.march.stop(told);
+	}
+
+	private unitsOf(numbers: number[]): number[] {
+		return numbers.map((number) => this.units.numbered[number]).filter((each) => this.units.entities.includes(each));
 	}
 
 	siteAt(kind: string, place: Place) {
@@ -246,7 +327,7 @@ export class OwnSide {
 		const { queue, rally, spent } = this.units.training[entity];
 
 		return {
-			"part": partOf(this.units.life[entity], this.limits, this.drawnAt),
+			"part": partOf(this.units.life[entity], kinds[this.units.kind[entity]], this.drawnAt),
 			"queue": queue,
 			"made": queue.length === 0
 				? 0
@@ -255,20 +336,39 @@ export class OwnSide {
 		};
 	}
 
+	// What one has left of its health, and how much there is of it.
+	healthOf(number: number): { "left": number; "most": number } | undefined {
+		const entity = this.units.numbered[number];
+		const kind = this.limits.kinds[this.units.kind[entity]];
+
+		if (kind?.health === undefined || !isThere(this.units.life[entity])) {
+			return undefined;
+		}
+
+		const most = healthOf(this.units.life[entity], kind, this.tick);
+
+		return { "left": Math.max(0, most - this.units.hurt[entity]), "most": most };
+	}
+
+	swingOf(number: number): Swing | undefined {
+		return this.units.fight[this.units.numbered[number]].swing;
+	}
+
 	// How many places one is still to go to, once it's where it's going.
 	stepsLeft(number: number): number {
 		return this.units.order.next[this.units.numbered[number]].length;
 	}
 
 	// Everyone it has had, by number, as they are, and where they were sent on in the last turn.
-	all(): { "life": Life; "body": Body; "faces": number; "moves": Move[] }[] {
-		const { faces, life, moves, numbered } = this.units;
+	all(): { "life": Life; "body": Body; "faces": number; "moves": Move[]; "swing"?: Swing }[] {
+		const { faces, fight, life, moves, numbered } = this.units;
 
 		return numbered.map((entity) => ({
 			"life": life[entity],
 			"body": this.units.bodyOf(entity),
 			"faces": faces[entity],
-			"moves": moves[entity]
+			"moves": moves[entity],
+			"swing": fight[entity].swing
 		}));
 	}
 
@@ -366,15 +466,16 @@ export class OwnSide {
 	}
 }
 
-const partOf = ({ kind, up = Infinity }: Life, { kinds }: Limits, tick: number) => Math.min(1, Math.max(0, tick - up + 1) / Math.max(1, ticksToMake(kinds[kind])));
+// When one last struck, and at what place, for whoever sees that too.
+export type Struck = Pick<Swing, "at"> & Partial<Pick<Swing, "to">>;
 
-interface Known { "life": Life; "body": Body; "faces"?: number; "isInSight": boolean; "wasSeen": boolean; "path": Place[] }
+interface Known { "life": Life; "body": Body; "faces"?: number; "swing"?: Struck; "isFalling"?: boolean; "isInSight": boolean; "wasSeen": boolean; "path": Place[] }
 
 type OtherState = [number: number, known: Omit<Known, "path">][];
 
 // Another's, by a number that's only for those who see it, or it'd say how many there are. One that was in sight as the turn
-// began comes with where it was sent on in it.
-export interface Shown { "unit": number; "life": Pick<Life, "at" | "kind" | "up">; "body": Body; "faces": number; "moves"?: Move[] }
+// began comes with where it was sent on in it. One that's falling isn't there as the next begins.
+export interface Shown { "unit": number; "life": Pick<Life, "at" | "kind" | "up">; "body": Body; "faces": number; "swing"?: Struck; "isFalling"?: boolean; "moves"?: Move[] }
 
 // (their numbers are the referee's, so what a side does can't go by their order)
 const byPlace = (one: Place, other: Place) => one.x - other.x || one.y - other.y;
@@ -424,7 +525,7 @@ export class OtherSide {
 	get buildings(): Near[] {
 		return [
 			...this.units.values()
-		].filter(({ life, wasSeen }) => wasSeen && life.up !== undefined && this.limits.kinds[life.kind].size !== undefined).map(({ body, life }) => nearOf(body, life, this.limits.kinds)).sort(byPlace);
+		].filter(({ isFalling, life, wasSeen }) => wasSeen && isFalling !== true && life.up !== undefined && this.limits.kinds[life.kind].size !== undefined).map(({ body, life }) => nearOf(body, life, this.limits.kinds)).sort(byPlace);
 	}
 
 	get numbers(): number[] {
@@ -445,25 +546,34 @@ export class OtherSide {
 		return this.units.get(number)?.faces;
 	}
 
+	swingOf(number: number): Struck | undefined {
+		return this.units.get(number)?.swing;
+	}
+
 	// (what a building makes is its own side's to know)
 	progressOf(number: number): Progress | undefined {
 		const { life } = this.units.get(number) ?? {};
 
 		return life !== undefined && this.limits.kinds[life.kind].size !== undefined
 			? {
-					"part": partOf(life, this.limits, this.own.drawnAt)
+					"part": partOf(life, this.limits.kinds[life.kind], this.own.drawnAt)
 				}
 			: undefined;
 	}
 
 	// All that's in sight as the turn that this side played last ended.
-	hear(units: Shown[]): { "came": number[]; "went": number[] } {
+	hear(units: Shown[]): { "came": number[]; "fell": number[]; "went": number[] } {
+		const fell = [...this.units].filter(([, { isFalling }]) => isFalling === true).map(([number]) => number);
 		const wereInSight = this.inSight;
 		const { latest } = this.own;
 		const { ground, kinds } = this.limits;
 		const seen = tilesSeen(this.own.eyes(), this.limits);
 
 		this.toldAt = latest;
+
+		for (const number of fell) {
+			this.units.delete(number);
+		}
 
 		for (const [number, known] of this.units) {
 			known.isInSight = false;
@@ -474,7 +584,7 @@ export class OtherSide {
 			}
 		}
 
-		for (const { body, faces, life, moves, unit } of units) {
+		for (const { body, faces, isFalling, life, moves, swing, unit } of units) {
 			const path: Place[] = [];
 			const before = this.units.get(unit)?.body;
 
@@ -488,6 +598,8 @@ export class OtherSide {
 				"life": { ...life, "x": body.x, "y": body.y },
 				"body": body,
 				"faces": faces,
+				"swing": swing,
+				"isFalling": isFalling,
 				"isInSight": true,
 				"wasSeen": true,
 				"path": path
@@ -498,7 +610,8 @@ export class OtherSide {
 
 		return {
 			"came": inSight.filter((number) => !wereInSight.includes(number)),
-			"went": wereInSight.filter((number) => !inSight.includes(number))
+			"fell": fell,
+			"went": wereInSight.filter((number) => !inSight.includes(number) && !fell.includes(number))
 		};
 	}
 
@@ -506,13 +619,24 @@ export class OtherSide {
 		return [...this.units].filter(([, { isInSight }]) => isInSight).map(([number]) => number);
 	}
 
-	// Those in sight, as the last turn ended.
+	// Those in sight, as the last turn ended, but for whoever's falling.
 	near(): Near[] {
-		return this.inSight.map((number) => {
-			const { body, life } = this.units.get(number);
+		return this.there.map(([, { body, life }]) => nearOf(body, life, this.limits.kinds)).sort(byPlace);
+	}
 
-			return nearOf(body, life, this.limits.kinds);
-		}).sort(byPlace);
+	// (a building that's only marked out can't be hurt yet)
+	foes(team: string): Foe[] {
+		const { kinds } = this.limits;
+
+		return this.there.filter(([, { life }]) => kinds[life.kind].health !== undefined && (kinds[life.kind].size === undefined || life.up !== undefined)).map(([number, { body, life }]) => ({
+			...nearOf(body, life, kinds),
+			"kind": life.kind,
+			"who": { "team": team, "unit": number }
+		})).sort(byPlace);
+	}
+
+	private get there(): [number, Known][] {
+		return [...this.units].filter(([, { isFalling, isInSight }]) => isInSight && isFalling !== true);
 	}
 
 	// Where one is at the tick this side is drawn at, or nothing for one out of sight. (until what it did next is told, it's
@@ -540,9 +664,14 @@ export class Side {
 	readonly others = new Map<string, OtherSide>();
 	// As the last turn that it was told what it saw in ended.
 	text: string;
+	// What its own lost in that turn, which they've lost as the next begins, after whatever they're told to do in it. (a page
+	// is told what to do before it hears of it, or after)
+	private losses: Losses;
 
 	constructor(team: string, starts: Record<string, Start[]>, limits: Limits, text?: string) {
-		const { others, own }: { "own"?: OwnState; "others"?: Record<string, OtherState> } = JSON.parse(text ?? "{}");
+		const { losses = {}, others, own }: { "own"?: OwnState; "others"?: Record<string, OtherState>; "losses"?: Losses } = JSON.parse(text ?? "{}");
+
+		this.losses = losses;
 
 		this.own = new OwnSide(starts[team], limits, own);
 
@@ -557,11 +686,40 @@ export class Side {
 
 	// With what it was told as the last ended.
 	startTurn() {
-		this.own.startTurn(this.near(), this.buildings());
+		this.own.startTurn(this.near(), this.buildings(), this.foes(), this.losses);
+		this.losses = {};
 	}
 
 	playTurn(isHeld = false) {
-		this.own.playTurn(this.near(), this.buildings(), isHeld);
+		const stands = this.own.waits;
+
+		this.own.playTurn({
+			"others": this.near(),
+			"buildings": this.buildings(),
+			"foes": this.foes(),
+			"losses": this.losses,
+			"isHeld": isHeld
+		});
+
+		if (!stands) {
+			this.losses = {};
+		}
+	}
+
+	// Before it hears what it sees, as it goes by who's still there.
+	lose(losses: Losses) {
+		for (const [number, lost] of Object.entries(losses)) {
+			this.losses[number] = (this.losses[number] ?? 0) + lost;
+		}
+	}
+
+	isFalling(number: number): boolean {
+		return this.own.isFalling(number, this.losses);
+	}
+
+	// Whether there's nothing left of it.
+	get isOver(): boolean {
+		return this.own.places().every((place, number) => place === undefined || this.isFalling(number));
 	}
 
 	// What it sees of each, as the turn ended.
@@ -587,6 +745,10 @@ export class Side {
 		].flatMap((other) => other.near());
 	}
 
+	private foes(): Foe[] {
+		return [...this.others].flatMap(([team, other]) => other.foes(team));
+	}
+
 	private buildings(): Near[] {
 		return [
 			...this.others.values()
@@ -594,17 +756,17 @@ export class Side {
 	}
 
 	private write(): string {
-		return `{"own":${this.own.text},"others":${JSON.stringify(Object.fromEntries([...this.others].map(([team, { state }]) => [team, state])))}}`;
+		return `{"own":${this.own.text},"losses":${JSON.stringify(this.losses)},"others":${JSON.stringify(Object.fromEntries([...this.others].map(([team, { state }]) => [team, state])))}}`;
 	}
 }
 
 // What one player is to be told of another's side: what they see of it and no more, each by a name of its own.
-export function shownTo({ others, own }: Side, team: string, theirs: OwnSide, limits: Limits, nameOf = (number: number) => number): Shown[] {
+export function shownTo({ others, own }: Side, team: string, theirs: Side, limits: Limits, nameOf = (number: number) => number): Shown[] {
 	const seen = tilesSeen(own.eyes(), limits);
 
 	return [
-		...theirs.all().entries()
-	].filter(([, { body, life }]) => isThere(life) && isSeen(seen, nearOf(body, life, limits.kinds), limits)).map(([number, { body, faces, "life": { at, kind, up }, moves }]) => {
+		...theirs.own.all().entries()
+	].filter(([, { body, life }]) => isThere(life) && isSeen(seen, nearOf(body, life, limits.kinds), limits)).map(([number, { body, faces, "life": { at, kind, up }, moves, swing }]) => {
 		const unit = nameOf(number);
 
 		return {
@@ -616,6 +778,17 @@ export function shownTo({ others, own }: Side, team: string, theirs: OwnSide, li
 			},
 			"body": body,
 			"faces": faces,
+			"swing": swing === undefined
+				? undefined
+				: {
+						"at": swing.at,
+						"to": isSeen(seen, swing.to, limits)
+							? swing.to
+							: undefined
+					},
+			"isFalling": theirs.isFalling(number)
+				? true
+				: undefined,
 			"moves": others.get(team).isInSight(unit)
 				? moves
 				: undefined

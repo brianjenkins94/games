@@ -1,16 +1,16 @@
-import { myTeam, progressOf, siteAt, stepsLeft } from "../../util/match";
+import { healthOf, myTeam, progressOf, siteAt, stepsLeft } from "../../util/match";
 import { named } from "../../util/match/history";
 import { build, cancel, stop, train } from "../../util/phaser/things";
 import { BUILDS, chooseUnits, chosenUnits, isBuilding, isTapOnGround, keyOf, kinds, LEFT, nameOf, RIGHT, sendUnits } from "./rules";
 
-// Three rows of three, each in the same place whoever's chosen. (between stopping and building go the ways to fight, F-8)
+// Three rows of three, each in the same place whoever's chosen.
 const SLOTS = 9;
-const [MOVE, STOP, BUILD, CANCEL] = [0, 1, 6, 8];
+const [MOVE, STOP, ATTACK, BUILD, CANCEL] = [0, 1, 2, 6, 8];
 
 interface Choice { "icon": string; "key": string; "says": string; "choose": () => void }
 
-// Which page of the card a player's on, and what the pointer is to do next: send whoever's chosen, or put a building there.
-interface Doing { "page"?: "build"; "aim"?: "move" | { "build": string } }
+// Which page of the card a player's on, and what the pointer is to do next: send whoever's chosen, to fight or not, or put a building there.
+interface Doing { "page"?: "build"; "aim"?: "attack" | "move" | { "build": string } }
 
 const doings = new WeakMap<object, Doing>();
 
@@ -37,7 +37,7 @@ function goBack(scene) {
 export function siteUnderPointer(scene) {
 	const { aim } = doingOf(scene);
 
-	if (aim === undefined || aim === "move") {
+	if (typeof aim !== "object") {
 		return undefined;
 	}
 
@@ -115,6 +115,8 @@ function cardOfUnit(scene, unit): Choice[] {
 		}
 	};
 
+	card[ATTACK] = { "icon": "attack", "key": "A", "says": "Attack", "choose": () => { goTo(scene, { "aim": "attack" }); } };
+
 	if (builds.length > 0) {
 		card[BUILD] = { "icon": "build", "key": "B", "says": "Build", "choose": () => { goTo(scene, { "page": "build" }); } };
 	}
@@ -174,7 +176,7 @@ export function madeBy(scene): { "icon": string; "says": string; "part": number;
 	}));
 }
 
-export function whoIsChosen(scene): { "icon": string; "name": string; "count": number; "steps": number; "team": string } | undefined {
+export function whoIsChosen(scene): { "icon": string; "name": string; "count": number; "health"?: { "left": number; "most": number }; "steps": number; "team": string } | undefined {
 	const chosen = chosenUnits(scene);
 	const [first] = chosen;
 
@@ -184,6 +186,7 @@ export function whoIsChosen(scene): { "icon": string; "name": string; "count": n
 				"icon": first.getData("kind"),
 				"name": nameOf(scene, first.getData("kind")),
 				"count": chosen.length,
+				"health": healthOf(first),
 				"steps": stepsLeft(first),
 				"team": myTeam(scene)
 			};
@@ -196,13 +199,13 @@ function aimAt(scene, pointer) {
 
 	if (pointer.button === RIGHT) {
 		goBack(scene);
-	} else if (aim === "move") {
-		sendUnits(scene, pointer);
+	} else if (typeof aim !== "object") {
+		sendUnits(scene, pointer, aim === "attack");
 		goBack(scene);
 	} else {
 		const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
 
-		if (build(scene, aim["build"], x, y) && !pointer.event?.shiftKey) {
+		if (build(scene, aim.build, x, y) && !pointer.event?.shiftKey) {
 			goTo(scene, { "page": page });
 		}
 	}

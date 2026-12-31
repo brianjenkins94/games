@@ -1,11 +1,11 @@
 import { isEntry } from "@brianjenkins94/util/env";
-import { keepMoving, marksOf, progressOf } from "../../util/match";
+import { keepMoving, marksOf, progressOf, ticksOf } from "../../util/match";
 import { Ground } from "../../util/match/ground";
 import { showFog } from "../../util/phaser/fog";
 import { load } from "../../util/phaser/Tilemap";
 import { followPointer, isAiming, pressKey, siteUnderPointer } from "./card";
 import { isDrawn, level } from "./levels";
-import { EDGES, loadLooks, paintLooks, showLooks, TOWARD } from "./looks";
+import { EDGES, fall, loadLooks, paintLooks, showLooks, TOWARD } from "./looks";
 import { drawPathing, togglePathing } from "./pathing";
 import { darknessAt, dragged, isBuilding, kinds, LEFT, lookAtUnits, moveView, roomOf, thingsAtStart } from "./rules";
 
@@ -127,6 +127,7 @@ export function create(scene) {
 	}
 
 	scene.events.on("joined", () => { lookAtUnits(scene); });
+	scene.events.on("fell", (thing) => { fall(scene, thing, ticksOf(scene)); });
 	showFog(scene, tilemap, (column, row) => darknessAt(scene, column, row), EDGES);
 	// (over whoever's made later)
 	pens.set(scene, scene.add.graphics().setDepth(1));
@@ -162,7 +163,7 @@ if (isEntry(import.meta)) {
 	const { setTimeout } = await import("node:timers/promises");
 	const { createHub, pipe } = await import("@brianjenkins94/hub");
 	const { until } = await import("@brianjenkins94/util/until");
-	const { Match } = await import("../../util/match");
+	const { healthOf, Match } = await import("../../util/match");
 	const { Referee } = await import("../../util/match/referee");
 	const { FP } = await import("../../util/match/simulation");
 	const { play } = await import("../../util/phaser/headless");
@@ -307,7 +308,6 @@ if (isEntry(import.meta)) {
 	const [scout] = places(first, "blue");
 	const [post] = places(second, "red");
 	const aside = [scout[0] + 8, scout[1] - 24];
-	const near = [post[0] - 136, post[1] + 8];
 	const behind = [scout[0] - 64, scout[1] + 10 * 32];
 
 	// a unit goes somewhere out of sight: no rule of the other's finds it, and nothing that crosses says where it is
@@ -338,69 +338,26 @@ if (isEntry(import.meta)) {
 	tap(second, post);
 	await there(second, "red", post);
 
-	// it comes near the other's: both see it, and where it is, and nothing says where it was before. At the host's speed
-	const began = performance.now();
+	// it goes to the other's, paused and by the step: as they see it, it sees them, one standing as it was left, and nothing
+	// says where it was before
+	const meeting = [post[0] - 32, post[1]];
+	const scoutOf = ({ scene }) => scene.query("blue").find(({ x, y }) => Math.hypot(x - meeting[0], y - meeting[1]) < 320);
+	const stepUntil = async (what: string, isSo: () => boolean) => until(what, function() {
+		first.match.step(5);
 
-	tap(first, near);
-	await there(first, "blue", near);
-	await there(second, "blue", near);
-	assert.ok(performance.now() - began < 1000 * Math.hypot(near[0] - behind[0], near[1] - behind[1]) / kinds.footman.speed / 2);
-	assert.equal(places(second, "blue").length, 1);
-	await until("the first to see the other's", () => places(first, "red").some((place) => place[0] === post[0] && place[1] === post[1]));
-	assert.equal(first.scene.query("red").find(({ x, y }) => x === post[0] && y === post[1]).getData("faces"), 0);
-	assert.equal(told(near), true);
-	assert.equal(told(aside) || told(scout), false);
-	assert.equal(second.match.speed, FASTER);
+		return isSo();
+	});
 
-	// sent to where the other's stands, it stands beside it
-	const beside = [post[0], post[1] - 32];
-
-	tap(first, post);
-	await there(first, "blue", beside);
-	await there(second, "blue", beside);
-	tap(first, near);
-	await there(first, "blue", near);
-	await there(second, "blue", near);
-
-	// paused, nothing moves but by the step, on both pages alike
-	const halfway = [near[0] - 240, near[1]];
-
+	tap(first, meeting);
+	await until("it to be on its way", () => scoutOf(first) !== undefined);
 	first.match.pause();
 	await until("the second to pause", () => second.match.paused);
-	tap(first, halfway);
-	await setTimeout(200);
-	assert.equal(places(first, "blue").some(([x, y]) => x === near[0] && y === near[1]), true);
-	first.match.step(15);
-	await setTimeout(300);
+	await stepUntil("both to see the other's", () => scoutOf(second) !== undefined && first.scene.query("red").length > 0);
+	assert.equal(places(second, "blue").length, 1);
+	assert.equal(told(aside) || told(scout), false);
 
-	// (3 pixels a tick, once the turn that was already played is over, which is 5 of them at most)
-	const stepped = () => near[0] - Math.min(...places(first, "blue").map(([x]) => (Math.abs(x - near[0]) < 64
-		? x
-		: Infinity)));
-
-	// (the other's page is at most a turn from it, and each draws some part of its own, so they're under two apart)
-	await until("both pages to step", () => stepped() >= 27 && places(second, "blue").some(([x]) => Math.abs(near[0] - x - stepped()) < 30));
-	assert.ok(stepped() <= 45, String(stepped()));
-	first.match.pause(false);
-	await there(first, "blue", halfway);
-	tap(first, near);
-	await there(second, "blue", near);
-
-	// nobody orders the other's
-	moveTo(second.scene.query("blue")[0], post[0], post[1]);
-
-	// its page reloads while the other's plays on: its side is as it was, and does what it's told
-	first.close();
-	second.match.takeTurn();
-	await until("the second to say who it's waiting for", () => second.match.waitingFor === "blue");
-	first = await opened("first");
-	first.linkTo(second);
-	await there(first, "blue", near);
-	await until("the second to go on", () => second.match.waitingFor === undefined);
-	assert.deepEqual(second.match.gone, []);
-
-	// a farm goes up where the other sees it, and is called off as it does, for both
-	const site = [near[0] - 16, near[1] - 88];
+	// nobody orders the other's, and it goes on as it was told to, on both pages alike, as a farm goes up where both see it
+	const site = [scoutOf(first).x + 32, scoutOf(first).y - 96];
 	const farms = ({ scene }) => scene.query("blue").filter((thing) => thing.getData("kind") === "farm");
 	const both = [first, second];
 	const chooseAPeasant = () => {
@@ -409,22 +366,55 @@ if (isEntry(import.meta)) {
 		tap(first, [x, y]);
 	};
 
-	second.match.pause();
-	await until("the first to pause", () => first.match.paused);
 	chooseAPeasant();
 	pressKey(first.scene, "b");
 	pressKey(first.scene, "f");
 	tap(first, site);
-	second.match.step(20);
-	await until("both to see a farm", () => both.every((each) => farms(each).length === 1));
-	await until("it to be going up", () => both.every((each) => progressOf(farms(each)[0]).part > 0));
+	moveTo(scoutOf(second), scoutOf(second).x, scoutOf(second).y - 320);
+	await setTimeout(200);
+
+	const [before, seen] = [first, second].map((each) => scoutOf(each).x);
+
+	first.match.step(15);
+	// (3 pixels a tick, once the turn that was already played is over, which is 5 of them at most)
+	await until("both pages to step", () => scoutOf(first).x - before >= 27 && scoutOf(second).x - seen >= 27);
+	await setTimeout(200);
+	assert.ok(scoutOf(first).x - before <= 48 && scoutOf(second).x - seen <= 48);
+	assert.equal(second.match.speed, FASTER);
+	assert.ok(both.every((each) => farms(each).length === 1));
+	await until("the farm to be going up", () => both.every((each) => progressOf(farms(each)[0]).part > 0));
 	assert.ok(both.every((each) => progressOf(farms(each)[0]).part < 0.25));
+
+	// it's called off, for both
 	tap(first, site);
 	pressKey(first.scene, "Escape");
 	assert.equal(farms(first).length, 0);
-	second.match.step(10);
-	await until("the second to see it gone", () => farms(second).length === 0);
-	second.match.pause(false);
+	await stepUntil("the second to see it gone", () => farms(second).length === 0);
+
+	// told to attack one of them it does, and there are more of them, so it falls, for both
+	const isHurt = (thing) => healthOf(thing).left < healthOf(thing).most;
+	const foe = first.scene.query("red").find((thing) => thing.getData("kind") === "footman");
+
+	tap(first, [scoutOf(first).x, scoutOf(first).y]);
+	tap(first, [foe.x, foe.y], 2);
+	await stepUntil("one of the other's to be hurt", () => second.scene.query("red").some(isHurt));
+	assert.equal(healthOf(foe), undefined);
+	first.match.pause(false);
+	await until("it to fall", () => places(first, "blue").length === 6 && places(second, "blue").length === 0);
+	assert.equal(places(second, "red").length, 7);
+
+	const left = places(first, "blue");
+
+	// its page reloads while the other's plays on: its side is as it was, and does what it's told
+	first.close();
+	second.match.takeTurn();
+	await until("the second to say who it's waiting for", () => second.match.waitingFor === "blue");
+	first = await opened("first");
+	first.linkTo(second);
+	await until("the first to have its side", () => places(first, "blue").length > 0);
+	assert.deepEqual(places(first, "blue"), left);
+	await until("the second to go on", () => second.match.waitingFor === undefined);
+	assert.deepEqual(second.match.gone, []);
 
 	// a barracks trains one of the three it was told to, as the others are called off, and sends it where it was told to
 	const [camp, rally] = [
@@ -448,13 +438,7 @@ if (isEntry(import.meta)) {
 	tap(first, rally, 2);
 	await there(first, "blue", rally);
 	assert.deepEqual(progressOf(barracks()).queue, []);
-	assert.equal(places(first, "blue").length, 9);
-
-	// and it goes out of sight again
-	tap(first, near);
-	tap(first, scout);
-	await until("the second to lose sight of it", () => places(second, "blue").length === 0);
-	await there(first, "blue", scout);
+	assert.equal(places(first, "blue").length, 8);
 	assert.equal(second.match.fault, undefined);
 
 	process.exit();

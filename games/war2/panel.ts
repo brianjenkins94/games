@@ -62,12 +62,12 @@ export function showPanel(scene) {
 
 	fill(portrait, chosen === undefined
 		? []
-		: [team, chosen.icon, chosen.count], () => (chosen === undefined
+		: [team, chosen.icon, chosen.count, chosen.health], () => (chosen === undefined
 		? []
 		: [
 				iconOf(scene, team, chosen.icon),
 				chosen.count === 1
-					? chosen.name
+					? `${chosen.name} ${String(chosen.health.left)} / ${String(chosen.health.most)}`
 					: `${chosen.name} ×${String(chosen.count)}`
 			]));
 

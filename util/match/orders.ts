@@ -1,3 +1,4 @@
+import type { Target } from "./fight";
 import type { Limits } from "./history";
 import type { Place } from "./simulation";
 import { isEntry } from "@brianjenkins94/util/env";
@@ -5,7 +6,8 @@ import { FP } from "./simulation";
 
 // What a player has their side do, which is all their page says of it. Units and buildings go by their numbers.
 export type Order =
-	| { "send": number[]; "to": Place; "isNext"?: boolean; "speed"?: number }
+	| { "send": number[]; "to": Place; "isNext"?: boolean; "isFighting"?: boolean; "speed"?: number }
+	| { "attack": number[]; "who": Target }
 	| { "stop": number[] }
 	| { "build": string; "to": Place }
 	| { "train": number[]; "kind": string }
@@ -16,7 +18,7 @@ const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
 // As it came from another's page, which may say anything: only what makes sense is one. (whose units they are needn't be
 // asked, as a side is only ever given its own player's)
 export function readOrder(raw: unknown, { ground, kinds }: Limits): Order | undefined {
-	const { build, cancel, index, isNext, kind, send, speed, stop, to, train } = (raw ?? {}) as Partial<Record<string, any>>;
+	const { attack, build, cancel, index, isFighting, isNext, kind, send, speed, stop, to, train, who } = (raw ?? {}) as Partial<Record<string, any>>;
 	const { x, y } = (to ?? {}) as Partial<Place>;
 	const isListed = (value: unknown): value is number[] => Array.isArray(value) && value.every(isCount);
 	const isKind = (value: unknown, isBuilding: boolean): value is string => typeof value === "string" && Object.hasOwn(kinds, value) && (kinds[value].size !== undefined) === isBuilding;
@@ -29,9 +31,15 @@ export function readOrder(raw: unknown, { ground, kinds }: Limits): Order | unde
 			"send": send,
 			"to": place,
 			"isNext": isNext === true,
+			"isFighting": isFighting === true,
 			"speed": isCount(speed) && speed > 0
 				? speed
 				: undefined
+		};
+	} else if (isListed(attack) && typeof who?.team === "string" && isCount(who.unit)) {
+		return {
+			"attack": attack,
+			"who": { "team": who.team, "unit": who.unit }
 		};
 	} else if (isListed(stop)) {
 		return { "stop": stop };
@@ -67,7 +75,8 @@ if (isEntry(import.meta)) {
 	const across = (order: unknown) => JSON.parse(JSON.stringify(readOrder(order, limits) ?? null));
 
 	for (const order of [
-		{ "send": [0, 1], "to": to, "isNext": true },
+		{ "send": [0, 1], "to": to, "isNext": true, "isFighting": false },
+		{ "attack": [0], "who": { "team": "red", "unit": 3 } },
 		{ "stop": [0] },
 		{ "build": "farm", "to": to },
 		{ "train": [2], "kind": "walker" },
@@ -84,6 +93,7 @@ if (isEntry(import.meta)) {
 		{ "send": "all", "to": to },
 		{ "send": [0.5], "to": to },
 		{ "send": [0] },
+		{ "attack": [0], "who": { "team": "red" } },
 		{ "send": [0], "to": { "x": -1, "y": 0 } },
 		{ "send": [0], "to": { "x": 11 * 32 * FP, "y": 0 } },
 		{ "build": "walker", "to": to },

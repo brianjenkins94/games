@@ -284,7 +284,7 @@ test("what's built and trained is on the panel, by a key or a button, and so is 
 	await drag(page, [30, 30], [1240, 740]);
 	await expect(page.locator("#portrait")).toHaveText("footman ×6");
 	await drag(page, peasant);
-	await expect(page.locator("#portrait")).toHaveText("peasant");
+	await expect(page.locator("#portrait")).toHaveText("peasant 30 / 30");
 
 	// a barracks is put where the pointer is, and called off as it goes up
 	await page.keyboard.press("b");
@@ -415,4 +415,9 @@ test("the small map shows where units and the view are, and moves the view", asy
 test("a scene of 600 ticks, which take 30 seconds, plays in 4", async ({ page }) => {
 	await page.goto("scenes.html?scene=a+gap+of+one+tile&speed=8");
 	await expect(says(page)).toHaveText("Tick 600 of 600", SOON);
+});
+
+test("a scene where units fight and fall plays to its end", async ({ page }) => {
+	await page.goto("scenes.html?scene=shooters+and+fighters&speed=8");
+	await expect(says(page)).toContainText("Tick 1600 of 1600", SOON);
 });

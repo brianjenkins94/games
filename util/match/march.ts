@@ -132,7 +132,7 @@ export class March {
 	// Together they keep the shape they're in, at the pace of the slowest. From far apart, or sent to the same place again,
 	// they close up, each at its own. Sent there next, each goes on as it gets to where it was going, in the shape they'll
 	// be in by then.
-	send(told: number[], place: Place, { isNext = false, speed }: { "isNext"?: boolean; "speed"?: number } = {}) {
+	send(told: number[], place: Place, { isBack = false, isFighting, isNext = false, speed }: { "isBack"?: boolean; "isFighting"?: boolean; "isNext"?: boolean; "speed"?: number } = {}) {
 		const { units } = this;
 		const { next } = units.order;
 		const sent = told.filter((unit) => !isNext || next[unit].length < MOST_NEXT);
@@ -141,7 +141,8 @@ export class March {
 			return;
 		}
 
-		if (!isNext) {
+		// (one that goes back to where it was going goes on from there)
+		if (!isNext && !isBack) {
 			this.forgetNext(sent);
 		}
 
@@ -174,7 +175,10 @@ export class March {
 				"order": order,
 				"speed": Math.min(speed ?? Infinity, isSpread || speed !== undefined
 					? this.kindOf(unit).speed
-					: pace)
+					: pace),
+				"isFighting": isFighting === true
+					? true
+					: undefined
 			}
 		]));
 
@@ -191,13 +195,17 @@ export class March {
 
 	// Each rests where it is, or no more than about a tile on, as they rest in line with the tiles.
 	stop(told: number[]) {
+		this.forgetNext(told);
+		this.halt(told);
+	}
+
+	halt(told: number[]) {
 		const { units } = this;
 		const going = told.filter((unit) => units.isGoing(unit));
 		const claimed = this.takenBut(going);
 		const order = this.nextOrder();
 
 		this.last = "";
-		this.forgetNext(told);
 
 		for (const unit of going) {
 			const from = units.placeOf(unit);
@@ -217,6 +225,29 @@ export class March {
 		}
 	}
 
+	// To the nearest place that will do beside another, if there's one.
+	close(unit: number, other: Near, willDo: (place: Place) => boolean, reach: number): boolean {
+		const { units } = this;
+		const { shape } = this.kindOf(unit);
+		const far = reach + Math.max(shape.w, shape.h) + Math.max(other.shape.w, other.shape.h);
+		const place = this.waysOf(unit).findBy(units.placeOf(unit), other, far, willDo, this.takenBut([unit]));
+
+		if (place !== undefined) {
+			this.setOut(new Map([
+				[
+					unit,
+					{
+						"to": place,
+						"order": this.nextOrder(),
+						"speed": this.kindOf(unit).speed
+					}
+				]
+			]));
+		}
+
+		return place !== undefined;
+	}
+
 	// Those who've got to where they were going go on to what's next, and those sent there together who got here at once go
 	// together.
 	private goOn() {
@@ -224,7 +255,7 @@ export class March {
 		const { next } = units.order;
 		const groups = new Map<number, number[]>();
 
-		for (const unit of units.standing.filter((each) => next[each].length > 0)) {
+		for (const unit of units.standing.filter((each) => next[each].length > 0 && units.fight[each].target === undefined)) {
 			const [{ order }] = next[unit];
 
 			groups.set(order, [
@@ -248,6 +279,15 @@ export class March {
 			}
 
 			this.setOut(legs);
+
+			for (const [unit, { isFighting, to }] of legs) {
+				units.fight[unit] = {
+					"goal": isFighting === true
+						? to
+						: undefined,
+					"swing": units.fight[unit].swing
+				};
+			}
 		}
 	}
 
@@ -550,7 +590,7 @@ export class March {
 	}
 
 	private thoseIn(lane: Lane): number[] {
-		return this.units.around(lane.places, Math.max(lane.shape.w, lane.shape.h) + this.widest).filter((each) => !this.isOff(lane, each));
+		return this.units.around(lane.places, Math.max(lane.shape.w, lane.shape.h) + this.widest).filter((each) => !this.isOff(lane, each) && !this.units.isFighting(each));
 	}
 
 	// (those of a lower rank that come as near as `by` to it)
@@ -931,6 +971,15 @@ export class March {
 	private wait(unit: number, ticks: number) {
 		this.units.wait.held[unit].ticks += this.isAmongOthers(unit)
 			? ticks / FOR_GOING
+			: ticks;
+	}
+
+	// How long one has got no nearer to where it's going.
+	heldFor(unit: number): number {
+		const { ticks = 0 } = this.units.wait.held[unit] ?? {};
+
+		return this.isAmongOthers(unit)
+			? ticks * FOR_GOING
 			: ticks;
 	}
 

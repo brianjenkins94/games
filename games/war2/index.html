@@ -16,8 +16,19 @@
 		}
 
 		#game-container {
+			position: relative;
 			flex: 1;
 			min-height: 0;
+		}
+
+		#ending {
+			position: absolute;
+			inset: 0;
+			display: grid;
+			place-content: center;
+			font: bold 48px system-ui, sans-serif;
+			text-shadow: 0 0 8px #000000;
+			pointer-events: none;
 		}
 
 		#bar {
@@ -153,7 +164,7 @@
 		<button id="invite">Invite</button>
 		<input id="invitation" aria-label="Send this address to another player" readonly hidden />
 	</div>
-	<div id="game-container"></div>
+	<div id="game-container"><output id="ending"></output></div>
 	<div id="panel">
 		<canvas id="minimap" width="128" height="128"></canvas>
 		<div id="making"></div>
