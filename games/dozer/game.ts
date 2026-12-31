@@ -1,5 +1,4 @@
 import { isEntry } from "@brianjenkins94/util/env";
-import { carryOutOrders } from "../../util/phaser/things";
 import { load } from "../../util/phaser/Tilemap";
 import { level1 } from "./levels/level1";
 import { checkWin, movePlayer } from "./rules";
@@ -9,14 +8,14 @@ export const name = "level1";
 // Physics knows where things are as a frame starts, so what asks it goes first.
 const systems = [
 	checkWin,
-	movePlayer,
-	carryOutOrders
+	movePlayer
 ];
 
 export function preload(scene) {
 	load(scene, "level1", level1, {
 		"player": { "depth": 2 },
 		"boulder": { "depth": 1 },
+		"crate": { "depth": 1 },
 		"target": { "depth": 0 }
 	});
 }
@@ -36,9 +35,9 @@ export function update(scene) {
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 	const { play } = await import("../../util/phaser/headless");
-	const { Tilemap } = await import("../../util/phaser/Tilemap");
+	const { being, Tilemap } = await import("../../util/phaser/Tilemap");
 
-	const names = { "@": "player", "$": "boulder", ".": "target" };
+	const names = { "@": "player", "$": "boulder", ".": "target", "%": "crate" };
 
 	// a corridor: where its player and its boulders are once each key is pressed, and what was said
 	async function played(corridor: string, keys: string[]) {
@@ -49,7 +48,9 @@ if (isEntry(import.meta)) {
 			"ground",
 			...Object.values(names)
 		]) {
-			level.addTileset(tile, tile + ".svg");
+			level.addTileset(tile, tile + ".svg", ["boulder", "crate"].includes(tile)
+				? [being("pushable")]
+				: []);
 		}
 
 		level.addLayer("floor").bitblt(0, 0, [
@@ -85,7 +86,8 @@ if (isEntry(import.meta)) {
 		return {
 			"places": [
 				...scene.query("player"),
-				...scene.query("boulder")
+				...scene.query("boulder"),
+				...scene.query("crate")
 			].map((thing) => (thing.x - 32) / 64),
 			"said": said
 		};
@@ -98,6 +100,10 @@ if (isEntry(import.meta)) {
 	assert.deepEqual((await played("#@$ .#", ["left"])).places, [1, 2]);
 	assert.deepEqual((await played("#@$#.", ["right"])).places, [1, 2]);
 	assert.deepEqual((await played("#@$$ .#", ["right"])).places, [1, 2, 3]);
+
+	// a crate is pushed as a boulder is, by the same rule, and is as heavy
+	assert.deepEqual((await played("#@%  $#", ["right", "right"])).places, [3, 5, 4]);
+	assert.deepEqual((await played("#@$% #", ["right"])).places, [1, 2, 3]);
 
 	// won once every boulder is on a target, and not before, and then nothing moves
 	assert.deepEqual((await played("#@$ .$.#", ["right"])).said, []);

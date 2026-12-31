@@ -1,21 +1,31 @@
 import type { SpanRef } from "@brianjenkins94/editor-api/annotations";
-import type { PaneAt, PaneContent, PaneGroup, PaneItem } from "@brianjenkins94/editor-api/pane";
-import type { Box, Card, Range } from "./read";
+import type { PaneAt, PaneBlank, PaneContent, PaneDrop, PaneItem } from "@brianjenkins94/editor-api/pane";
+import type { Box, Card, Edit, Holder, Range, Word } from "./read";
 import { annotations } from "@brianjenkins94/editor-api/annotations";
 import { refreshPane } from "@brianjenkins94/editor-api/pane";
 import * as vscode from "vscode";
-import { linesOf, namesIn, readCards } from "./read";
+import { kindsIn, readCards, wordsOf } from "./read";
+import { dropped, LIBRARY } from "./write";
 
 const VIEW = "cards";
 
-type Placed = Card & { "ref"?: SpanRef; "key"?: string };
+type Read = ReturnType<typeof readCards>;
+
+// What's drawn, with the BABLR spans it's drawn by. An id is a card's statements' spans, so one with the same id is the same
+// card of the same code, or a function's name. `isPlaced` is whether BABLR can parse the file: nothing's changed while it can't.
+interface Placed extends Read { "refs": Map<Holder, SpanRef | undefined>; "ids": Map<Holder, string>; "isPlaced": boolean }
 
 function documentOf(uri: string): vscode.TextDocument | undefined {
 	return vscode.workspace.textDocuments.find((document) => document.uri.toString() === uri);
 }
 
-// The BABLR span standing for each range, by its content, so it's the same one wherever its code goes. None while BABLR can't
-// parse the file: cards are drawn where they were read then, with nothing to change them by.
+async function kindsBeside(document: vscode.TextDocument): Promise<string[]> {
+	const levels = await vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.joinPath(document.uri, ".."), "levels/**/*.ts"));
+	const texts = await Promise.all(levels.map(async (level) => new TextDecoder().decode(await vscode.workspace.fs.readFile(level))));
+
+	return texts.flatMap(kindsIn);
+}
+
 async function spansOf(document: vscode.TextDocument, ranges: Range[]): Promise<(SpanRef | undefined)[]> {
 	const answer = await annotations(vscode.commands).refer(document.getText(), vscode.workspace.asRelativePath(document.uri, false), ranges);
 
@@ -24,59 +34,71 @@ async function spansOf(document: vscode.TextDocument, ranges: Range[]): Promise<
 		: ranges.map(() => undefined);
 }
 
-// The cards as the code is now. A card's key is its statements' spans, so one with the same key is the same card of the same code.
-async function readPlaced(document: vscode.TextDocument): Promise<{ "cards": Placed[]; "boxes": (Box & { "ref"?: SpanRef })[] }> {
-	const { boxes, cards } = readCards(document.getText());
-	const refs = await spansOf(document, [
+async function readPlaced(document: vscode.TextDocument): Promise<Placed> {
+	const read = readCards(document.getText(), await kindsBeside(document));
+	const { boxes, cards } = read;
+	const spans = await spansOf(document, [
 		...boxes,
-		...cards.flatMap(({ at, statements }) => [at, ...statements])
+		...cards.flatMap(({ statements }) => statements)
 	]);
-	const take = (count: number) => refs.splice(0, count);
+	const refs = new Map<Holder, SpanRef | undefined>();
+	const ids = new Map<Holder, string>();
+
+	for (const box of boxes) {
+		refs.set(box, spans.shift());
+		ids.set(box, `box-${box.name}`);
+	}
+
+	for (const [index, card] of cards.entries()) {
+		const its = spans.splice(0, card.statements.length);
+
+		// (a span is one statement's, so a card of several is placed by its lines)
+		refs.set(card, its.length === 1
+			? its[0]
+			: undefined);
+		ids.set(card, its.includes(undefined)
+			? `card-${index}`
+			: its.map(({ span }) => span).join(" "));
+	}
 
 	return {
-		"boxes": boxes.map((box) => ({ ...box, "ref": take(1)[0] })),
-		"cards": cards.map(function(card) {
-			const [ref, ...spans] = take(1 + card.statements.length);
-
-			return {
-				...card,
-				"ref": ref,
-				"key": spans.includes(undefined)
-					? undefined
-					: spans.map(({ span }) => span).join(" ")
-			};
-		})
+		...read,
+		"refs": refs,
+		"ids": ids,
+		"isPlaced": cards.length === 0 || ![...ids.values()].includes("card-0")
 	};
 }
 
-// What's changed is the card's code as it is now, found by its key. Gone, or no longer the same code, nothing is.
-async function change(uri: string, key: string, edited: (card: Card, text: string) => Range & { "now": string }): Promise<void> {
+// What's changed is the code as it is now, by what was drawn of it. If that's gone, or no longer the same code, nothing is.
+async function change(uri: string, needed: (string | undefined)[], editsOf: (read: Placed, found: (Holder | undefined)[], text: string) => Edit[]): Promise<void> {
 	const document = documentOf(uri);
 	const version = document?.version;
-	const card = document === undefined
+	const read = document === undefined
 		? undefined
-		: (await readPlaced(document)).cards.find((each) => each.key === key);
+		: await readPlaced(document);
+	const found = needed.map((id) => [...read?.ids ?? []].find(([, each]) => each === id)?.[0]);
 
-	if (card === undefined || document.version !== version) {
+	if (read === undefined || !read.isPlaced || document.version !== version || found.some((each, index) => each === undefined && needed[index] !== undefined)) {
 		throw new Error("The code has changed since this card was drawn.");
 	}
 
-	const { end, now, start } = edited(card, document.getText());
 	const edit = new vscode.WorkspaceEdit();
 
-	edit.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), now);
+	for (const { end, now, start } of editsOf(read, found, document.getText())) {
+		edit.replace(document.uri, new vscode.Range(document.positionAt(start), document.positionAt(end)), now);
+	}
 
-	if (!await vscode.workspace.applyEdit(edit)) {
+	if (edit.size > 0 && !await vscode.workspace.applyEdit(edit)) {
 		throw new Error("Unable to change the code.");
 	}
 }
 
-async function changeWord(uri: string, key: string, word: string): Promise<void> {
-	await change(uri, key, (card) => ({
-		"start": card.word.start,
-		"end": card.word.end,
-		"now": JSON.stringify(word)
-	}));
+async function fill(uri: string, id: string, index: number, now: string): Promise<void> {
+	await change(uri, [id], (_, [card]) => wordsOf(card as Card)[index].spots.map((spot) => ({ ...spot, "now": now })));
+}
+
+async function drop(uri: string, { block, entry, index, into }: PaneDrop): Promise<void> {
+	await change(uri, [block, into], (read, [card, holder], text) => dropped(text, read, { "card": card as Card, "entry": entry, "into": holder, "index": index }));
 }
 
 function placeOf(document: vscode.TextDocument, { end, start }: Range, ref: SpanRef | undefined): PaneAt {
@@ -87,64 +109,64 @@ function placeOf(document: vscode.TextDocument, { end, start }: Range, ref: Span
 		: { "ref": ref };
 }
 
-function itemOf(card: Placed, index: number, uri: string, document: vscode.TextDocument): PaneItem {
-	const label = "\u2003".repeat(card.depth) + card.says;
-	const item: Omit<PaneItem, "content"> = {
-		"id": card.key ?? `card-${index}`,
-		"at": placeOf(document, card.at, card.ref)
-	};
-	const where = [uri, card.key];
-
-	if (card.key !== undefined && card.code !== true && card.needed !== true) {
-		item.actions = [
-			{ "title": "Remove", "command": "cards.remove", "arguments": where }
-		];
-	}
-
-	if (card.word === undefined || card.key === undefined) {
-		return {
-			...item,
-			"content": {
-				"label": label,
-				"cells": card.word === undefined
-					? []
-					: [
-							{ "text": card.word.text, "kind": "string" }
-						]
+function blankOf(word: Word, where: unknown[]): PaneBlank {
+	return word.typed === true
+		? {
+				"text": word.text,
+				"input": {
+					"value": word.text,
+					"submit": { "title": "Say this", "command": "cards.say", "arguments": where }
+				}
 			}
+		: {
+				"text": word.text,
+				"choices": word.choices.map(({ now, title }) => ({ "title": title, "command": "cards.fill", "arguments": [...where, now] }))
+			};
+}
+
+function itemOf(card: Card, { ids, isPlaced, refs }: Placed, uri: string, document: vscode.TextDocument): PaneItem {
+	const id = ids.get(card);
+	const at = placeOf(document, card, refs.get(card));
+
+	// (what's outside every rule stays where it is)
+	if (card.in === undefined) {
+		return {
+			"id": id,
+			"at": at,
+			"content": { "label": "Code", "cells": [] }
 		};
 	}
 
-	const { typed, "text": word } = card.word;
+	const words = wordsOf(card);
 
 	return {
-		...item,
-		"content": typed
-			? {
-					"label": label,
-					"input": {
-						"value": word,
-						"submit": { "title": "Say this", "command": "cards.say", "arguments": where }
+		"id": id,
+		"at": at,
+		"in": ids.get(card.in),
+		"content": {
+			"block": {
+				"kind": card.kind,
+				"icon": card.icon,
+				"sentence": card.sentence.map((part) => {
+					if (typeof part === "string") {
+						return part;
 					}
-				}
-			: {
-					"label": label,
-					"cells": [
-						{
-							"text": word,
-							"kind": "string",
-							"title": "Choose another",
-							"command": { "title": "Choose another", "command": "cards.choose", "arguments": where }
-						}
-					]
-				}
+
+					return isPlaced
+						? blankOf(part, [uri, id, words.indexOf(part)])
+						: part.text;
+				}),
+				...card.needs !== undefined && { "needs": card.needs },
+				...card.body !== undefined && { "holds": true as const }
+			}
+		}
 	};
 }
 
-function groupOf(box: Box & { "ref"?: SpanRef }, document: vscode.TextDocument): PaneGroup {
+function groupOf(box: Box, { ids, refs }: Placed, document: vscode.TextDocument) {
 	return {
-		"id": `box-${box.name}`,
-		"at": placeOf(document, box, box.ref),
+		"id": ids.get(box),
+		"at": placeOf(document, box, refs.get(box)),
 		"label": box.says,
 		"title": box.name
 	};
@@ -159,13 +181,17 @@ async function contentOf(uri: string): Promise<PaneContent | undefined> {
 
 	// (the editor draws nothing for a view that throws, and says nothing of it)
 	try {
-		const { boxes, cards } = await readPlaced(document);
+		const read = await readPlaced(document);
 
-		return cards.every((card) => card.code === true)
+		return read.boxes.length === 0
 			? undefined
 			: {
-					"items": cards.map((card, index) => itemOf(card, index, uri, document)),
-					"groups": boxes.map((box) => groupOf(box, document))
+					"items": read.cards.map((card) => itemOf(card, read, uri, document)),
+					"groups": read.boxes.map((box) => groupOf(box, read, document)),
+					"library": LIBRARY.map(({ icon, id, title }) => ({ "id": id, "icon": icon, "title": title })),
+					...read.isPlaced && {
+						"drop": { "title": "Change the rule", "command": "cards.drop", "arguments": [uri] }
+					}
 				};
 	} catch (error) {
 		console.error("Unable to read this file's cards.", error);
@@ -188,19 +214,9 @@ async function contentOf(uri: string): Promise<PaneContent | undefined> {
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	context.subscriptions.push(
 		vscode.commands.registerCommand(`${VIEW}.paneView`, contentOf),
-		vscode.commands.registerCommand("cards.remove", async (uri: string, key: string) => change(uri, key, function(card, text) {
-			const [start, end] = linesOf(text, card);
-
-			return { "start": start, "end": end, "now": "" };
-		})),
-		vscode.commands.registerCommand("cards.say", changeWord),
-		vscode.commands.registerCommand("cards.choose", async function(uri: string, key: string) {
-			const chosen = await vscode.window.showQuickPick(namesIn(documentOf(uri)?.getText() ?? ""), { "placeHolder": "Which things?" });
-
-			if (chosen !== undefined) {
-				await changeWord(uri, key, chosen);
-			}
-		})
+		vscode.commands.registerCommand("cards.fill", fill),
+		vscode.commands.registerCommand("cards.say", async (uri: string, id: string, index: number, said: string) => fill(uri, id, index, JSON.stringify(said))),
+		vscode.commands.registerCommand("cards.drop", drop)
 	);
 
 	// (the editor may have asked for a file's cards before this could answer)

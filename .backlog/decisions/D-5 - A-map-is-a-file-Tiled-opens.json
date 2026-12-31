@@ -1,0 +1,11 @@
+{
+  "title": "A map is a file Tiled opens",
+  "features": [
+    "F-21",
+    "F-36"
+  ],
+  "context": "Anyone is to make a map that's a game of its own (F-36), which needs a format and something to paint one with. Phaser reads Tiled's JSON, a level is that already, written in code (Tilemap.ts), and so are the maps of Warcraft 2 and StarCraft in the assets repository.",
+  "decision": "A map is Tiled's JSON, for convenience (the user, 2026-12-30). What's ours goes where Tiled has a place for it: what a tile is (blocks, water, a ramp) in its tileset's properties, and who starts where, what's on the ground and which areas a rule speaks of as objects, with a type and properties. A map's rules aren't in it: Tiled has no place for them but a string, and they're code with cards beside it (F-7), in a file next to the map.",
+  "consequences": "A map can be painted in Tiled until there's a painter of our own, which then reads and writes the same. Whatever we add has to be let by when Tiled saves, so nothing is put beside its own fields. A big map is Tiled's infinite kind, kept in chunks of 16 by 16, as ours is drawn (F-14). It's still one file, so one that's fetched as it's needed is several, which Tiled opens together as a world. Three things aren't like this yet: what Warcraft 2's tiles are is in a table of our own (levels/terrain.json), where its players start is read from the map's properties and not from objects as StarCraft's are, and the drawn field is a function (levels/field/), which no file holds.",
+  "alternatives": "A format of our own, with the rules in it: one file to share, and an editor to write before anyone could paint a map. The original games' own files (PUD and CHK): theirs to change, for one game each, and the assets repository has them converted already."
+}

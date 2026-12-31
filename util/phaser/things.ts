@@ -1,4 +1,4 @@
-import { addComponent, addEntity, createWorld, query, removeComponent, removeEntity } from "bitecs";
+import { addComponent, addEntity, createWorld, Not, query, removeComponent, removeEntity } from "bitecs";
 
 // What a rule can tell a match's units and buildings.
 export interface Orders {
@@ -13,7 +13,8 @@ export interface Orders {
 interface Things {
 	"world": object;
 	"position": { "x": number[]; "y": number[] };
-	"order": { "x": number[]; "y": number[]; "speed": (number | undefined)[] };
+	"unseen": object;
+	// What a rule has asked after: a thing's name, or what's in its data.
 	"kinds": Map<string, object>;
 	"entities": Map<any, number>;
 	"byEntity": any[];
@@ -22,12 +23,27 @@ interface Things {
 
 const known = new WeakMap<object, Things>();
 
-function kindOf({ kinds }: Things, name: string): object {
-	if (!kinds.has(name)) {
-		kinds.set(name, {});
+// By its name, or by what its data says it is (`setData("pushable", true)`) or has (`setData("health", 3)`).
+function classify({ entities, kinds, world }: Things, thing, kind: string) {
+	const said = thing.data?.get(kind);
+
+	if (thing.name === kind || (said !== undefined && said !== false)) {
+		addComponent(world, entities.get(thing), kinds.get(kind));
+	} else {
+		removeComponent(world, entities.get(thing), kinds.get(kind));
+	}
+}
+
+function kindOf(things: Things, kind: string): object {
+	if (!things.kinds.has(kind)) {
+		things.kinds.set(kind, {});
+
+		for (const thing of things.entities.keys()) {
+			classify(things, thing, kind);
+		}
 	}
 
-	return kinds.get(name);
+	return things.kinds.get(kind);
 }
 
 function adopt(things: Things, thing) {
@@ -37,7 +53,18 @@ function adopt(things: Things, thing) {
 	entities.set(thing, entity);
 	byEntity[entity] = thing;
 	addComponent(world, entity, position);
-	addComponent(world, entity, kindOf(things, thing.name));
+
+	for (const kind of things.kinds.keys()) {
+		classify(things, thing, kind);
+	}
+
+	for (const change of ["setdata", "changedata", "removedata"]) {
+		thing.on(change, function(_, kind: string) {
+			if (things.kinds.has(kind) && entities.has(thing)) {
+				classify(things, thing, kind);
+			}
+		});
+	}
 
 	// bitecs holds where it is, and Phaser reads it there.
 	for (const axis of ["x", "y"]) {
@@ -73,7 +100,7 @@ function thingsOf(scene): Things {
 		known.set(scene, {
 			"world": createWorld(),
 			"position": { "x": [], "y": [] },
-			"order": { "x": [], "y": [], "speed": [] },
+			"unseen": {},
 			"kinds": new Map(),
 			"entities": new Map(),
 			"byEntity": []
@@ -92,12 +119,13 @@ function thingsOf(scene): Things {
 	return things;
 }
 
-export function thingsNamed(scene, name: string): any[] {
+export function thingsThatAre(scene, kind: string): any[] {
 	const things = thingsOf(scene);
 
 	return [
 		...query(things.world, [
-			kindOf(things, name)
+			kindOf(things, kind),
+			Not(things.unseen)
 		])
 	].map((entity) => things.byEntity[entity]);
 }
@@ -112,8 +140,8 @@ function thingsOfAll(sent: any[]): Things {
 	return things;
 }
 
-// At `speed`, in pixels a second as Phaser has it, or there by the next frame. A match's units go at their kind's unless
-// it's said. Several go together, each to a place of its own.
+// There by the next line, or in a match on its way there, at its kind's speed unless it's said. Several go together, each to a
+// place of its own.
 export function moveTo(thing, x: number, y: number, speed?: number) {
 	const sent = [thing].flat();
 
@@ -121,23 +149,19 @@ export function moveTo(thing, x: number, y: number, speed?: number) {
 		return;
 	}
 
-	const things = thingsOfAll(sent);
-	const [entity] = sent.map((each) => things.entities.get(each));
+	const { orders } = thingsOfAll(sent);
 
-	if (things.orders !== undefined) {
-		things.orders.send(sent, x, y, { "speed": speed });
+	if (orders !== undefined) {
+		orders.send(sent, x, y, { "speed": speed });
 
 		return;
 	}
 
-	if (sent.length > 1) {
+	if (sent.length > 1 || speed !== undefined) {
 		throw new Error("Not yet implemented.");
 	}
 
-	addComponent(things.world, entity, things.order);
-	things.order.x[entity] = x;
-	things.order.y[entity] = y;
-	things.order.speed[entity] = speed;
+	sent[0].setPosition(x, y);
 }
 
 // There once it's been where it's going, and everywhere else it was already told to go next.
@@ -194,28 +218,6 @@ export function cancel(building, index?: number) {
 	tell(building, (orders, told) => { orders.cancel(told, index); });
 }
 
-export function carryOutOrders(scene, delta = 0) {
-	const { order, position, world } = thingsOf(scene);
-
-	for (const entity of [
-		...query(world, [order, position])
-	]) {
-		const dx = order.x[entity] - position.x[entity];
-		const dy = order.y[entity] - position.y[entity];
-		const left = Math.hypot(dx, dy);
-		const step = (order.speed[entity] ?? Infinity) * delta / 1000;
-
-		if (order.speed[entity] === undefined || step >= left) {
-			position.x[entity] = order.x[entity];
-			position.y[entity] = order.y[entity];
-			removeComponent(world, entity, order);
-		} else {
-			position.x[entity] += dx * step / left;
-			position.y[entity] += dy * step / left;
-		}
-	}
-}
-
 // What a match (util/match) does with a scene: a rule's orders go to it, not straight to its things.
 export function sendOrders(scene, orders: Orders) {
 	thingsOf(scene).orders = orders;
@@ -227,9 +229,9 @@ export function setInSight(thing, seen: boolean) {
 	const entity = things.entities.get(thing);
 
 	if (seen) {
-		addComponent(things.world, entity, kindOf(things, thing.name));
+		removeComponent(things.world, entity, things.unseen);
 	} else {
-		removeComponent(things.world, entity, kindOf(things, thing.name));
+		addComponent(things.world, entity, things.unseen);
 	}
 
 	thing.setVisible(seen);

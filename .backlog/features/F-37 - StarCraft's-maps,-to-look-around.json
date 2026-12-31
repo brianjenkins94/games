@@ -1,0 +1,12 @@
+{
+  "title": "StarCraft's maps, to look around",
+  "why": "A page that draws one of StarCraft's own maps, for fun (the user, 2026-12-30), by the code that draws war2's (F-14). So it shows that code isn't Warcraft 2's. Its first is Plains of Snow '98, 192 by 192 tiles, and `?map=` takes any other by its path in the assets repository's docs/sc1/maps/, as `?map=BroodWar/(6)Azure Plains`. The map and its tiles come from the assets repository's site, as they're Blizzard's, with nothing here to stand in for them. That has no pictures of what's on a map, so minerals, geysers, starts and critters are shapes. The view is dragged, or moved by the arrows, and the wheel shows up to 8 times as much each way.",
+  "owns": [
+    "games/sc1/"
+  ],
+  "needs": [
+    "F-6",
+    "F-14"
+  ],
+  "untested": "It's a page to look at, and what it draws with has its own test (pieces.ts)."
+}

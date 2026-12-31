@@ -47,14 +47,16 @@ export class Pieces {
 	}
 }
 
-function piecesNear({ height, scrollX, scrollY, width }: Phaser.Cameras.Scene2D.Camera, map: Phaser.Tilemaps.Tilemap) {
+function piecesNear({ height, scrollX, scrollY, width, zoom }: Phaser.Cameras.Scene2D.Camera, map: Phaser.Tilemaps.Tilemap) {
+	// (zoomed about its middle)
+	const [wide, high] = [width / zoom, height / zoom];
 	const near = new Map<string, [number, number]>();
 	const span = (from: number, size: number, tile: number, tiles: number) => [
 		Math.max(0, Math.floor(from / (tile * PIECE)) - PAST),
 		Math.min(Math.ceil(tiles / PIECE) - 1, Math.floor((from + size) / (tile * PIECE)) + PAST)
 	];
-	const [left, right] = span(scrollX, width, map.tileWidth, map.width);
-	const [top, bottom] = span(scrollY, height, map.tileHeight, map.height);
+	const [left, right] = span(scrollX + (width - wide) / 2, wide, map.tileWidth, map.width);
+	const [top, bottom] = span(scrollY + (height - high) / 2, high, map.tileHeight, map.height);
 
 	for (let down = top; down <= bottom; down += 1) {
 		for (let across = left; across <= right; across += 1) {

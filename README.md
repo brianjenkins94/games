@@ -2,6 +2,9 @@
 
 Browser games, developed in the editor, each a package in `games/`.
 
+They're on the way to an engine that runs something like Warcraft 2 or StarCraft, and to tools that let anyone make a game
+of their own on it without programming, as StarCraft's Use Map Settings maps were, and not only strategy games (F-36).
+
 `main` was cut to its shared files, and games come back one at a time (D-1). Dozer is the first (F-2). What was here is
 the tag `pre-cut`.
 

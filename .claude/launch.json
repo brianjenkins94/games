@@ -9,6 +9,15 @@
         "cd games/dozer && exec npm run dev -- --port 5180"
       ],
       "port": 5180
+    },
+    {
+      "name": "sc1",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd games/sc1 && exec npm run dev -- --port 5181"
+      ],
+      "port": 5181
     }
   ]
 }

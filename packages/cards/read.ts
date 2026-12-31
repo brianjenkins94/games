@@ -3,41 +3,98 @@ import ts from "typescript";
 
 export interface Range { "start": number; "end": number }
 
-export interface Word extends Range { "text": string; "typed": boolean }
+export interface Edit extends Range { "now": string }
 
-// `at` is the piece of its code a card is drawn beside, which no other card's is in: a loop's or an if's is its head. `statements`
-// are all it stands for. `code` is what no card stands for. `needed` is one that others are read by, so it isn't removed on its own.
-export interface Card extends Range { "says": string; "at": Range; "statements": Range[]; "depth": number; "word"?: Word; "code"?: true; "needed"?: true }
+// A word of a card's that can be another: each of `choices` is written at all its `spots`, or what's `typed` is.
+export interface Word { "text": string; "spots": Range[]; "choices"?: { "title": string; "now": string }[]; "typed"?: true }
+
+// What a card calls a name in its code. Only a thing is offered to a card that's about one.
+interface Named { "says": string; "is": "thing" | "way" | "other" }
+
+export type Names = Map<string, Named>;
+
+// What cards are in, between its braces, with what they can be about by its end.
+export interface Holder { "body"?: Range; "names"?: Names }
+
+export type Kind = "event" | "question" | "action" | "code";
+
+// `statements` are all it stands for, and `before` is what it can be about, where it is. `code` is what no card says.
+export interface Card extends Range, Holder {
+	"kind": Kind;
+	"icon": string;
+	"sentence": (string | Word)[];
+	"statements": Range[];
+	"in"?: Holder;
+	"before": Names;
+	"needs"?: string;
+}
 
 // A function that holds rules, by its name in words: `movePlayer` is "Move player".
-export interface Box extends Range { "says": string; "name": string }
+export interface Box extends Range, Holder { "says": string; "name": string }
 
-// What's ahead of what: the code of a place, to the thing it's ahead of.
-type Places = Map<string, string>;
+const QUERY = String.raw`scene\.query\("[^"]+"\)`;
+const TAKES = new RegExp(String.raw`^const \[(\w+)\] = ${QUERY};$`, "u");
+const EACH = new RegExp(String.raw`^for \(const (\w+) of ${QUERY}\) \{`, "u");
+const EVERY = new RegExp(String.raw`^${QUERY}\.every\(\((\w+)\) => scene\.physics\.overlap\(\1, ${QUERY}\)\)$`, "u");
 
-const FINDER = /^return scene\.query\("([^"]+)"\)\.find\(\((\w+)\) => \2\.x === x && \2\.y === y\);$/u;
-
-function stops(statement: ts.Statement): boolean {
-	const only = ts.isBlock(statement) && statement.statements.length === 1
-		? statement.statements[0]
-		: statement;
-
-	return ts.isReturnStatement(only) && only.expression === undefined;
-}
-
-function stringIn(node: ts.Node): ts.StringLiteral {
-	return ts.isStringLiteral(node)
-		? node
-		: ts.forEachChild(node, stringIn);
-}
+export const wordsOf = ({ sentence }: Card): Word[] => sentence.filter((part) => typeof part !== "string");
 
 function inWords(name: string): string {
-	const words = name.replaceAll(/(?<=[\da-z])(?=[A-Z])/gu, " ").toLowerCase();
+	return name.replaceAll(/(?<=[\da-z])(?=[A-Z])/gu, " ").toLowerCase();
+}
+
+function titled(name: string): string {
+	const words = inWords(name);
 
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function readCards(text: string): { "cards": Card[]; "boxes": Box[] } {
+function within<Node extends ts.Node>(node: ts.Node, is: (each: ts.Node) => each is Node): Node[] {
+	const found = is(node)
+		? [node]
+		: [];
+
+	ts.forEachChild(node, function(child) { found.push(...within(child, is)); });
+
+	return found;
+}
+
+function namesBound(name: ts.BindingName): string[] {
+	return ts.isIdentifier(name)
+		? [name.text]
+		: name.elements.flatMap((element) => (ts.isOmittedExpression(element)
+			? []
+			: namesBound(element.name)));
+}
+
+function other(names: Names, bound: string[]): void {
+	for (const name of bound) {
+		names.set(name, { "says": `the ${inWords(name)}`, "is": "other" });
+	}
+}
+
+// The last thing found is "it", so what was "it" goes by its name from there on.
+function withFound(names: Names, name: string): Names {
+	return new Map([
+		...[...names].map(([each, named]): [string, Named] => [
+			each,
+			named.says === "it"
+				? { ...named, "says": `the ${inWords(each)}` }
+				: named
+		]),
+		[name, { "says": "it", "is": "thing" }]
+	]);
+}
+
+// What a level's things are, as its tiles say, and then their names (util/phaser/Tilemap.ts).
+export function kindsIn(level: string): string[] {
+	return [
+		...level.matchAll(/\bbeing\("([^"]+)"/gu),
+		...level.matchAll(/\.addTileset\("([^"]+)"/gu)
+	].map(([, kind]) => kind);
+}
+
+export function readCards(text: string, inLevel: string[] = []): { "cards": Card[]; "boxes": Box[]; "kinds": string[] } {
 	const file = ts.createSourceFile("rules.ts", text, ts.ScriptTarget.Latest, true);
 	const said = (node: ts.Node) => node.getText(file).replaceAll(/\s+/gu, " ");
 	const rangeOf = (node: ts.Node): Range => ({
@@ -46,326 +103,301 @@ export function readCards(text: string): { "cards": Card[]; "boxes": Box[] } {
 	});
 	const cards: Card[] = [];
 	const boxes: Box[] = [];
-	const finders = new Map<string, string>();
+	const spoken: Word[] = [];
 
-	function add(says: string, from: ts.Node, depth: number, more: Partial<Card> = {}, to = from): void {
-		const statements = to === from
-			? [from]
-			: [from, to];
-
-		cards.push({
-			"says": says,
-			"start": from.getStart(file),
-			"end": to.end,
-			"at": rangeOf(ts.isIfStatement(from) || ts.isForOfStatement(from)
-				? from.expression
-				: from),
+	function add(kind: Kind, icon: string, sentence: (string | Word)[], statements: ts.Node[], names: Names, holder: Holder | undefined, needs?: string): Card {
+		const card: Card = {
+			"kind": kind,
+			"icon": icon,
+			"sentence": sentence,
+			"start": statements[0].getStart(file),
+			"end": statements.at(-1).end,
 			"statements": statements.map(rangeOf),
-			"depth": depth,
-			...more
-		});
+			"in": holder,
+			"before": new Map(names),
+			...needs !== undefined && { "needs": needs }
+		};
+
+		cards.push(card);
+
+		return card;
 	}
 
-	function addCode(statement: ts.Node, depth: number): void {
+	function addCode(statement: ts.Node, names: Names, holder: Holder | undefined): void {
 		const last = cards.at(-1);
 
-		if (last?.code === true && last.depth === depth && text.slice(last.end, statement.getStart(file)).trim() === "") {
+		if (last?.kind === "code" && last.in === holder && text.slice(last.end, statement.getStart(file)).trim() === "") {
 			last.end = statement.end;
 			last.statements.push(rangeOf(statement));
 		} else {
-			add("Code", statement, depth, { "code": true });
+			add("code", "file", ["Code"], [statement], names, holder);
 		}
 	}
 
-	function wordIn(node: ts.Node, typed = false): Word {
-		const literal = stringIn(node);
-
-		return {
+	function kindWords(node: ts.Node): Word[] {
+		const found = within(node, ts.isStringLiteral).map((literal) => ({
 			"text": literal.text,
-			"start": literal.getStart(file),
-			"end": literal.end,
-			"typed": typed
+			"spots": [rangeOf(literal)]
+		}));
+
+		spoken.push(...found);
+
+		return found;
+	}
+
+	// Who a card is about: whatever's been found by where it is, wherever it was written.
+	function aboutIn(node: ts.Node, name: string, names: Names): Word {
+		return {
+			"text": names.get(name)?.says ?? "what?",
+			"spots": within(node, ts.isIdentifier).filter((each) => each.text === name && !(ts.isPropertyAccessExpression(each.parent) && each.parent.name === each)).map(rangeOf),
+			"choices": [...names].filter(([, { is }]) => is === "thing").map(([each, { says }]) => ({ "title": says, "now": each }))
 		};
 	}
 
-	function bodyOf(statement: ts.Statement): readonly ts.Statement[] {
-		return ts.isBlock(statement)
-			? statement.statements
-			: [statement];
+	function needsOf(thing: string, way: string, names: Names): string | undefined {
+		if (!names.has(way)) {
+			return "Needs an arrow key";
+		}
+
+		if (names.has(thing)) {
+			return undefined;
+		}
+
+		return [...names.values()].some(({ is }) => is === "thing")
+			? "Choose which"
+			: "Needs something found first";
 	}
 
-	function readAll(statements: readonly ts.Statement[], places: Places, depth: number): void {
+	function readBody(holder: Holder, body: ts.Block, names: Names): void {
+		const inside = new Map(names);
 		let index = 0;
 
-		while (index < statements.length) {
-			index += readFrom(statements[index], statements[index + 1], places, depth);
+		holder.body = rangeOf(body);
+
+		while (index < body.statements.length) {
+			index += readFrom(body.statements[index], body.statements[index + 1], inside, holder);
 		}
+
+		holder.names = inside;
 	}
 
 	// Reads a card from a statement, or from it and the next, and answers how many it took.
-	function readFrom(statement: ts.Statement, next: ts.Statement | undefined, places: Places, depth: number): number {
+	function readFrom(statement: ts.Statement, next: ts.Statement | undefined, names: Names, holder: Holder): number {
 		const code = said(statement);
-		const [, mover] = /^const x = (\w+)\.x \+ dx;$/u.exec(code) ?? [];
+		const [, found, call, given] = /^const (\w+) = (\w+)\((.+)\);$/u.exec(code) ?? [];
 
-		if (mover !== undefined && next !== undefined && said(next) === `const y = ${mover}.y + dy;`) {
-			places.set("x, y", mover);
-			add(`Look ahead of the ${mover}`, statement, depth, { "needed": true }, next);
+		if (found !== undefined && next !== undefined && ts.isIfStatement(next) && next.elseStatement === undefined && ts.isBlock(next.thenStatement) && said(next.expression) === `${found} !== undefined`) {
+			if (call === "arrowPressed") {
+				readBody(add("event", "keyboard", ["When an arrow key is pressed"], [statement, next], names, holder), next.thenStatement, new Map(names).set(found, { "says": "ahead", "is": "way" }));
 
-			return 2;
-		}
-
-		const [, found, finder, place] = /^const (\w+) = (\w+)\(scene, (.+)\);$/u.exec(code) ?? [];
-
-		if (finders.has(finder) && places.has(place) && next !== undefined && ts.isIfStatement(next) && next.elseStatement === undefined && said(next.expression) === `${found} !== undefined`) {
-			const inside: Places = new Map(places);
-
-			if (place === "x, y") {
-				inside.set("x + dx, y + dy", found);
+				return 2;
 			}
 
-			add(`If there's a ${finders.get(finder)} ahead of the ${places.get(place)}`, statement, depth, {}, next);
-			readAll(bodyOf(next.thenStatement), inside, depth + 1);
+			const [, thing, way] = /^(\w+), (\w+), "[^"]+"$/u.exec(given) ?? [];
 
-			return 2;
+			if (call === "nextTo" && thing !== undefined) {
+				const [kind] = kindWords(statement);
+
+				readBody(add("question", "search", ["If there's something", kind, "ahead of", aboutIn(statement, thing, names)], [statement, next], names, holder, needsOf(thing, way, names)), next.thenStatement, withFound(names, found));
+
+				return 2;
+			}
 		}
 
-		readOne(statement, code, places, depth);
+		readOne(statement, code, names, holder);
 
 		return 1;
 	}
 
-	function readOne(statement: ts.Statement, code: string, places: Places, depth: number): void {
-		if (ts.isIfStatement(statement) && readIf(statement, places, depth)) {
+	function readOne(statement: ts.Statement, code: string, names: Names, holder: Holder): void {
+		if (ts.isIfStatement(statement) && statement.elseStatement === undefined && ts.isBlock(statement.thenStatement) && readIf(statement, statement.thenStatement, names, holder)) {
 			return;
 		}
 
-		if (ts.isForOfStatement(statement) && /^scene\.query\("[^"]+"\)$/u.test(said(statement.expression))) {
-			add("For each", statement, depth, {
-				"word": wordIn(statement.expression)
-			});
-			readAll(bodyOf(statement.statement), new Map(places), depth + 1);
+		const [, each] = EACH.exec(code) ?? [];
+
+		if (each !== undefined && ts.isForOfStatement(statement) && ts.isBlock(statement.statement)) {
+			const [kind] = kindWords(statement.expression);
+
+			readBody(add("question", "repeat", ["For each", kind], [statement], names, holder), statement.statement, new Map(names).set(each, { "says": `the ${kind.text}`, "is": "thing" }));
 
 			return;
 		}
 
-		const [, moved, place] = /^moveTo\((\w+), (.+)\);$/u.exec(code) ?? [];
+		const [, taken] = TAKES.exec(code) ?? [];
+		const [, moved, way] = /^moveTo\((\w+), \1\.x \+ (\w+)\.x, \1\.y \+ \2\.y\);$/u.exec(code) ?? [];
 
-		if (moved !== undefined && places.get(place) === moved) {
-			add(`Move the ${moved} ahead`, statement, depth);
-		} else if (/^alert\("[^"]*"\);$/u.test(code)) {
-			add("Say", statement, depth, {
-				"word": wordIn(statement, true)
-			});
+		if (taken !== undefined) {
+			const [kind] = kindWords(statement);
+
+			add("question", "user", ["With the", kind], [statement], names, holder);
+			names.set(taken, { "says": `the ${kind.text}`, "is": "thing" });
+		} else if (moved !== undefined) {
+			add("action", "arrow-right", ["Move", aboutIn(statement, moved, names), "one square ahead"], [statement], names, holder, needsOf(moved, way, names));
+		} else if (/^alert\("(?:[^"\\]|\\.)*"\);$/u.test(code)) {
+			const [literal] = within(statement, ts.isStringLiteral);
+
+			add("action", "message-square", [
+				"Say",
+				{ "text": literal.text, "spots": [rangeOf(literal)], "typed": true }
+			], [statement], names, holder);
 		} else if (code === "scene.scene.pause();") {
-			add("Stop the game", statement, depth);
+			add("action", "octagon-x", ["Stop the game"], [statement], names, holder);
 		} else {
-			addCode(statement, depth);
+			addCode(statement, names, holder);
+
+			if (ts.isVariableStatement(statement)) {
+				other(names, statement.declarationList.declarations.flatMap(({ name }) => namesBound(name)));
+			}
 		}
 	}
 
-	function readIf(statement: ts.IfStatement, places: Places, depth: number): boolean {
+	function readIf(statement: ts.IfStatement, body: ts.Block, names: Names, holder: Holder): boolean {
 		const condition = said(statement.expression);
+		const [, thing, way] = /^hasRoom\((\w+), (\w+)\)$/u.exec(condition) ?? [];
 
-		if (/^if \(JustDown\(up\)\) \{ dy = -(\d+); \} else if \(JustDown\(right\)\) \{ dx = \1; \} else if \(JustDown\(down\)\) \{ dy = \1; \} else if \(JustDown\(left\)\) \{ dx = -\1; \} else \{ return; \}$/u.test(said(statement))) {
-			add("When an arrow key is pressed", statement, depth, { "needed": true });
+		if (thing !== undefined) {
+			readBody(add("question", "circle-dot", ["If there's room ahead of", aboutIn(statement.expression, thing, names)], [statement], names, holder, needsOf(thing, way, names)), body, names);
+		} else if (EVERY.test(condition)) {
+			const [each, place] = kindWords(statement.expression);
 
-			return true;
-		}
-
-		if (statement.elseStatement !== undefined || !stops(statement.thenStatement)) {
+			readBody(add("question", "list-checks", ["If every", each, "is on a", place], [statement], names, holder), body, names);
+		} else {
 			return false;
 		}
 
-		const [, ground, step] = /^!(\w+)\.hasTileAtWorldXY\((.+)\)$/u.exec(condition) ?? [];
-
-		if (places.has(step)) {
-			add(`If there's no ${ground} ahead of the ${places.get(step)}, stop`, statement, depth);
-
-			return true;
-		}
-
-		const [, finder, place] = /^(\w+)\(scene, (.+)\) !== undefined$/u.exec(condition) ?? [];
-
-		if (finders.has(finder) && places.has(place)) {
-			add(`If there's a ${finders.get(finder)} ahead of the ${places.get(place)}, stop`, statement, depth);
-
-			return true;
-		}
-
-		const [, thing] = /^!scene\.physics\.overlap\((\w+), scene\.query\("[^"]+"\)\)$/u.exec(condition) ?? [];
-
-		if (thing !== undefined) {
-			add(`Stop unless the ${thing} is on a`, statement, depth, {
-				"word": wordIn(statement.expression)
-			});
-
-			return true;
-		}
-
-		return false;
+		return true;
 	}
 
-	// (a game names its own function that finds a thing at a place, so it's known by what it does)
-	for (const statement of file.statements) {
-		if (ts.isFunctionDeclaration(statement) && statement.body?.statements.length === 1) {
-			const [, name] = FINDER.exec(said(statement.body.statements[0])) ?? [];
+	const top: Names = new Map();
 
-			if (name !== undefined && statement.name !== undefined) {
-				finders.set(statement.name.text, name);
-			}
+	for (const statement of file.statements) {
+		if (ts.isVariableStatement(statement)) {
+			other(top, statement.declarationList.declarations.flatMap(({ name }) => namesBound(name)));
 		}
-	}
 
-	for (const statement of file.statements) {
-		if (ts.isFunctionDeclaration(statement) && statement.body !== undefined && !finders.has(statement.name?.text)) {
+		if (ts.isFunctionDeclaration(statement) && statement.body !== undefined && statement.name !== undefined) {
 			const before = cards.length;
+			const box: Box = { "says": titled(statement.name.text), "name": statement.name.text, ...rangeOf(statement) };
+			const names = new Map(top);
 
-			readAll(statement.body.statements, new Map(), 0);
+			other(names, statement.parameters.flatMap(({ name }) => namesBound(name)));
+			readBody(box, statement.body, names);
 
-			if (statement.name !== undefined && cards.slice(before).some((card) => card.code !== true)) {
-				boxes.push({
-					"says": inWords(statement.name.text),
-					"name": statement.name.text,
-					"start": statement.getStart(file),
-					"end": statement.end
-				});
+			// (one with nothing in it yet is there to be put into)
+			if (cards.length === before || cards.slice(before).some(({ kind }) => kind !== "code")) {
+				boxes.push(box);
+
+				continue;
 			}
-		} else {
-			addCode(statement, 0);
+
+			cards.length = before;
 		}
+
+		addCode(statement, top, undefined);
 	}
 
-	return { "cards": cards, "boxes": boxes };
-}
-
-export function namesIn(text: string): string[] {
-	return [
+	// Any kind of thing a rule speaks of, another can, and any there is in the level.
+	const kinds = [
 		...new Set([
-			...text.matchAll(/scene\.query\("([^"]+)"\)/gu)
-		].map(([, name]) => name))
+			...spoken.map(({ text }) => text),
+			...inLevel
+		])
 	];
-}
 
-// Its whole lines, with the blank one that set it apart.
-export function linesOf(text: string, { start, end }: Card): [number, number] {
-	const from = text.lastIndexOf("\n", start - 1) + 1;
-	const newline = text.indexOf("\n", end);
-	const to = newline === -1
-		? text.length
-		: newline + 1;
-	const [blankAfter] = /^[\t ]*\r?\n/u.exec(text.slice(to)) ?? [""];
-
-	if (blankAfter !== "") {
-		return [from, to + blankAfter.length];
+	for (const word of spoken) {
+		word.choices = kinds.map((kind) => ({ "title": kind, "now": JSON.stringify(kind) }));
 	}
 
-	const [blankBefore] = /(?<=\n)[\t ]*\r?\n$/u.exec(text.slice(0, from)) ?? [""];
-
-	return [from - blankBefore.length, to];
+	return { "cards": cards, "boxes": boxes, "kinds": kinds };
 }
 
 if (isEntry(import.meta)) {
 	const assert: typeof import("node:assert").strict = (await import("node:assert")).strict;
 
 	const rules = `import { moveTo } from "../../util/phaser/things";
-
-function boulderAt(scene, x, y) {
-	return scene.query("boulder").find((boulder) => boulder.x === x && boulder.y === y);
-}
+import { arrowPressed, hasRoom, nextTo } from "./grid";
 
 export function movePlayer(scene) {
-	const [player] = scene.query("player");
-	const [floor] = scene.query("floor");
-	let dx = 0;
-	let dy = 0;
+	const arrow = arrowPressed(scene);
 
-	if (JustDown(up)) {
-		dy = -64;
-	} else if (JustDown(right)) {
-		dx = 64;
-	} else if (JustDown(down)) {
-		dy = 64;
-	} else if (JustDown(left)) {
-		dx = -64;
-	} else {
-		return;
-	}
+	if (arrow !== undefined) {
+		const [player] = scene.query("player");
+		const pushed = nextTo(player, arrow, "pushable");
 
-	const x = player.x + dx;
-	const y = player.y + dy;
-
-	if (!floor.hasTileAtWorldXY(x, y)) {
-		return;
-	}
-
-	const boulder = boulderAt(scene, x, y);
-
-	if (boulder !== undefined) {
-		if (!floor.hasTileAtWorldXY(x + dx, y + dy)) {
-			return;
+		if (pushed !== undefined) {
+			if (hasRoom(pushed, arrow)) {
+				moveTo(pushed, pushed.x + arrow.x, pushed.y + arrow.y);
+			}
 		}
 
-		if (boulderAt(scene, x + dx, y + dy) !== undefined) {
-			return;
+		if (hasRoom(player, arrow)) {
+			moveTo(player, player.x + arrow.x, player.y + arrow.y);
 		}
-
-		moveTo(boulder, x + dx, y + dy);
 	}
-
-	moveTo(player, x, y);
 }
 
 export function checkWin(scene) {
-	for (const boulder of scene.query("boulder")) {
-		if (!scene.physics.overlap(boulder, scene.query("target"))) {
-			return;
-		}
+	if (scene.query("boulder").every((boulder) => scene.physics.overlap(boulder, scene.query("target")))) {
+		alert("You Win!");
+		scene.scene.pause();
+		scene.cameras.main.shake(200);
 	}
-
-	alert("You Win!");
-	scene.scene.pause();
-	scene.cameras.main.shake(200);
 }
 `;
-	const shown = (text: string) => readCards(text).cards.map(({ depth, says, word }) => "  ".repeat(depth) + says + (word === undefined
-		? ""
-		: ` [${word.text}]`));
 
-	// every rule has its card, in order and inside what holds it, and what no card stands for is still there, as code
+	const depthOf = (card: Holder & { "in"?: Holder }): number => (card.in === undefined
+		? 0
+		: 1 + depthOf(card.in));
+	const shown = (text: string) => readCards(text).cards.map((card) => "  ".repeat(depthOf(card)) + [
+		...card.sentence.map((part) => (typeof part === "string"
+			? part
+			: `[${part.text}]`)),
+		...card.needs === undefined
+			? []
+			: [`(${card.needs})`]
+	].join(" "));
+
+	// every rule has its card, in order and inside what holds it, and what no card says is still there, as code
 	assert.deepEqual(shown(rules), [
 		"Code",
-		"Code",
-		"When an arrow key is pressed",
-		"Look ahead of the player",
-		"If there's no floor ahead of the player, stop",
-		"If there's a boulder ahead of the player",
-		"  If there's no floor ahead of the boulder, stop",
-		"  If there's a boulder ahead of the boulder, stop",
-		"  Move the boulder ahead",
-		"Move the player ahead",
-		"For each [boulder]",
-		"  Stop unless the boulder is on a [target]",
-		"Say [You Win!]",
-		"Stop the game",
-		"Code"
+		"  When an arrow key is pressed",
+		"    With the [player]",
+		"    If there's something [pushable] ahead of [the player]",
+		"      If there's room ahead of [it]",
+		"        Move [it] one square ahead",
+		"    If there's room ahead of [the player]",
+		"      Move [the player] one square ahead",
+		"  If every [boulder] is on a [target]",
+		"    Say [You Win!]",
+		"    Stop the game",
+		"    Code"
 	]);
 
-	// each is drawn beside code of its own, so none is drawn over another
-	const places = readCards(rules).cards.map(({ at }) => at);
+	// the functions that hold rules are a box each, and one that holds something else isn't
+	assert.deepEqual(readCards(rules + "\nfunction quake(scene) {\n\tscene.cameras.main.shake(200);\n}\n").boxes.map(({ says }) => says), ["Move player", "Check win"]);
 
-	assert.ok(places.every(({ start }, index) => index === 0 || places[index - 1].end <= start));
+	// a card can be about whatever's been found where it is, and nothing else
+	const optionsOf = (at: number) => wordsOf(readCards(rules).cards[at]).at(-1).choices.map(({ title }) => title);
 
-	// the functions that hold rules are a box each, and the one that only finds a boulder isn't
-	assert.deepEqual(readCards(rules).boxes.map(({ says }) => says), ["Move player", "Check win"]);
+	assert.deepEqual(optionsOf(5), ["the player", "it"]);
+	assert.deepEqual(optionsOf(7), ["the player"]);
+	assert.deepEqual(optionsOf(2), ["player", "pushable", "boulder", "target"]);
 
-	// a rule taken out takes its own lines and no other card
-	const heavy = readCards(rules).cards.find(({ says }) => says === "If there's a boulder ahead of the boulder, stop");
-	const [from, to] = linesOf(rules, heavy);
-	const lighter = rules.slice(0, from) + rules.slice(to);
+	// what's only in the level can be chosen too
+	const level = "level.addTileset(\"crate\", crate, [being(\"pushable\")]);";
 
-	assert.deepEqual(shown(lighter), shown(rules).filter((line) => line.trim() !== heavy.says));
-	assert.equal(lighter, rules.replace("\t\tif (boulderAt(scene, x + dx, y + dy) !== undefined) {\n\t\t\treturn;\n\t\t}\n\n", ""));
+	assert.deepEqual(wordsOf(readCards(rules, kindsIn(level)).cards[2])[0].choices.at(-1).title, "crate");
+
+	// one that's somewhere its thing isn't says so, and is still that card
+	assert.deepEqual(shown(rules.replace("hasRoom(player, arrow)", "hasRoom(pushed, arrow)"))[6], "    If there's room ahead of [what?] (Choose which)");
+	assert.deepEqual(shown(rules.replace("alert(\"You Win!\");", "moveTo(player, player.x + arrow.x, player.y + arrow.y);"))[9], "    Move [what?] one square ahead (Needs an arrow key)");
+
+	// anything can be said, quotes and all
+	assert.equal(shown(rules.replace("\"You Win!\"", JSON.stringify("You \"win\"!")))[9], "    Say [You \"win\"!]");
 
 	// a rule changed by hand to what no card says is shown as code, not as the card it was
-	assert.deepEqual(shown(rules.replace("moveTo(player, x, y)", "moveTo(player, x, 0)")), shown(rules).with(shown(rules).indexOf("Move the player ahead"), "Code"));
+	assert.deepEqual(shown(rules.replace("player.x + arrow.x", "0")), shown(rules).with(7, "      Code"));
+
+	process.exit();
 }

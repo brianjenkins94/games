@@ -1,0 +1,23 @@
+{
+  "name": "sc1",
+  "description": "StarCraft's own maps, to look around.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsx ../../util/vite/build.ts",
+    "dev": "util-dev"
+  },
+  "dependencies": {
+    "@brianjenkins94/util": "https://brianjenkins94.github.io/lib/util@latest.tgz",
+    "bitecs": "latest",
+    "phaser": "latest"
+  },
+  "devDependencies": {
+    "tsx": "latest",
+    "vite": "latest"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

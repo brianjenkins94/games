@@ -125,17 +125,18 @@ class ObjectLayer {
 }
 
 // What a tile says of itself, as Tiled has it, by its place in its tileset.
-export function blocking(id: number) {
+// Phaser gives it to each thing made of the tile, as its data.
+export function being(what: string, id = 0) {
 	return {
 		"id": id,
 		"properties": [
-			{ "name": "blocks", "type": "bool", "value": true }
+			{ "name": what, "type": "bool", "value": true }
 		]
 	};
 }
 
 export const BLOCKS = [
-	blocking(0)
+	being("blocks")
 ];
 
 export class Tilemap {
@@ -164,14 +165,16 @@ export class Tilemap {
 		this.tileheight = tileHeight;
 	}
 
-	addTileset(name: string, imagePath: string, tileProperties: { "id": number }[] = [], columns = 1, rows = 1, spacing = 0) {
+	addTileset(name: string, imagePath: string, tileProperties: ReturnType<typeof being>[] = [], columns = 1, rows = 1, spacing = 0) {
 		const before = this.tilesets.at(-1);
 		const firstgid = before === undefined
 			? 1
 			: before.firstgid + before.tilecount;
 
-		for (const { id } of tileProperties) {
-			this.#blocking.add(firstgid + id);
+		for (const { id, properties } of tileProperties) {
+			if (properties.some(({ name, value }) => name === "blocks" && value)) {
+				this.#blocking.add(firstgid + id);
+			}
 		}
 
 		this.tilesets.push({

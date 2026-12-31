@@ -1,0 +1,19 @@
+{
+  "title": "Maps with rules of their own",
+  "why": "Anyone makes a map that's a game of its own, without knowing how to program, and others play it, as in the golden age of StarCraft's Use Map Settings (the user, 2026-12-30). So a map has its own kinds, sides and rules: when this happens, if that's so, do these. It shows as cards, with its code in front (F-7), and isn't only for strategy games. War2 is the first such map, so what's Warcraft 2's is its own and util/match/ knows none of it. Its kinds are already a table a game hands over (F-22). What isn't yet is what happens: that a side with nothing left has lost is written into the match (sides.ts's `isOver`), and a game's rules run only in a player's page, which knows only what that player sees. A map's rules belong with the referee, as it has the whole match and moves everyone's units (D-2), and what they do reaches a page as what its units lose does (F-8). They come to the same each time they're played, so there's no clock or chance in them but the match's. It's how StarCraft had it: even in its ordinary maps, losing is a trigger, that a player with at most 0 buildings is defeated. The assets repository has the triggers of 62 files of its maps (docs/sc1/maps/), as a list of what a map asks of an engine.",
+  "needs": [
+    "F-3",
+    "F-7",
+    "F-31"
+  ],
+  "questions": [
+    {
+      "id": "strangers",
+      "text": "A map from someone else is their code, run in the referee and in each player's page. What it can reach, and how long it may take, has to be held to what a map needs. It's due when a map is played by those who didn't make it."
+    },
+    {
+      "id": "found",
+      "text": "How a map is found, and how those who join a match get it. StarCraft's came from whoever hosted, as one joined."
+    }
+  ]
+}

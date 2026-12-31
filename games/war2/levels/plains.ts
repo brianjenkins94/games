@@ -1,5 +1,5 @@
 import type { Level } from "./index";
-import { blocking, Tilemap } from "../../../util/phaser/Tilemap";
+import { being, Tilemap } from "../../../util/phaser/Tilemap";
 import terrain from "./terrain.json" with { "type": "json" };
 
 // One of Warcraft 2's own maps, as Tiled has it.
@@ -68,7 +68,7 @@ export async function plainsOfSnow(): Promise<Level | undefined> {
 	tilemap.addTileset(
 		name,
 		new URL(tileset.image, answer.url).toString(),
-		Array.from({ "length": tilecount }, (_, id) => id).filter((id) => ![LAND, COAST].includes(terrain[name][id + 1])).map(blocking),
+		Array.from({ "length": tilecount }, (_, id) => id).filter((id) => ![LAND, COAST].includes(terrain[name][id + 1])).map((id) => being("blocks", id)),
 		columns,
 		tilecount / columns,
 		spacing
