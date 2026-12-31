@@ -13,7 +13,7 @@ export default defineConfig({
 	"timeout": 240_000,
 	"use": {
 		// (the field is about 1280 by 704, between what's over it and under it)
-		"viewport": { "width": 1280, "height": 774 },
+		"viewport": { "width": 1280, "height": 867 },
 		"baseURL": address,
 		"channel": isCI
 			? "chrome"

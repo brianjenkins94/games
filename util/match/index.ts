@@ -235,6 +235,17 @@ export class Match {
 		return undefined;
 	}
 
+	// (only a player's own are known to be on their way anywhere)
+	stepsLeft(thing): number {
+		const number = this.own === undefined
+			? undefined
+			: this.numberOf(this.team, thing);
+
+		return number === undefined
+			? 0
+			: this.own.stepsLeft(number);
+	}
+
 	// Where a building would go, and whether there's room for it, as far as this player knows.
 	siteAt(kind: string, x: number, y: number): { "x": number; "y": number; "isFree": boolean } | undefined {
 		const site = this.own?.siteAt(kind, this.placeAt(x, y));
@@ -882,6 +893,10 @@ export function groundOf(scene): Ground | undefined {
 // How far up a building is, and what it's making.
 export function progressOf(thing): Progress | undefined {
 	return matches.get(thing.scene)?.progressOf(thing);
+}
+
+export function stepsLeft(thing): number {
+	return matches.get(thing.scene)?.stepsLeft(thing) ?? 0;
 }
 
 export function siteAt(scene, kind: string, x: number, y: number) {

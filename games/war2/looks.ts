@@ -12,6 +12,38 @@ const buildingsOf = (people: string, name: string) => new URL(`./assets/graphics
 export const EDGES = "edges";
 const EDGES_SHEET = new URL(`./assets/graphics/tilesets/${level.season}/terrain/${level.season}.png`, import.meta.url).toString();
 
+// The pictures on the panel, by where each is on the season's sheet of them.
+export const ICON = { "width": 46, "height": 38 };
+const ICONS_SHEET = new URL(`./assets/graphics/tilesets/${level.season}/icons.png`, import.meta.url).toString();
+const ICONS = {
+	"blue": {
+		"peasant": 0,
+		"footman": 2,
+		"archer": 4,
+		"knight": 8,
+		"farm": 38,
+		"hall": 40,
+		"barracks": 42,
+		"move": 83,
+		"build": 87,
+		"cancel": 91,
+		"stop": 164
+	},
+	"red": {
+		"peasant": 1,
+		"footman": 3,
+		"archer": 5,
+		"knight": 9,
+		"farm": 39,
+		"hall": 41,
+		"barracks": 43,
+		"move": 84,
+		"build": 87,
+		"cancel": 91,
+		"stop": 167
+	}
+};
+
 // Which row of a sheet each tick of a walk is, five pictures a row: from away to toward, turning right.
 const AWAY_TO_TOWARD = 5;
 
@@ -97,6 +129,7 @@ export function loadLooks(scene) {
 		scene.load.image(sheet, sheet);
 	}
 
+	scene.load.image(ICONS_SHEET, ICONS_SHEET);
 	scene.load.spritesheet(EDGES, EDGES_SHEET, {
 		"frameWidth": 32,
 		"frameHeight": 32,
@@ -138,7 +171,18 @@ export function paintLooks(scene) {
 				"frameHeight": wide
 			});
 		}
+
+		scene.textures.addSpriteSheet(`${team} icons`, paintedFor(team, scene.textures.get(ICONS_SHEET).getSourceImage()), {
+			"frameWidth": ICON.width,
+			"frameHeight": ICON.height
+		});
 	}
+}
+
+export function drawIcon(canvas: HTMLCanvasElement, scene, team: string, icon: string) {
+	const { cutX, cutY, source } = scene.textures.getFrame(`${team} icons`, ICONS[team][icon]);
+
+	canvas.getContext("2d").drawImage(source.image, cutX, cutY, ICON.width, ICON.height, 0, 0, ICON.width, ICON.height);
 }
 
 // (as far as it goes before it's said to have turned, and further than any goes in a frame, in pixels)

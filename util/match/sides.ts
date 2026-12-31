@@ -255,6 +255,11 @@ export class OwnSide {
 		};
 	}
 
+	// How many places one is still to go to, once it's where it's going.
+	stepsLeft(number: number): number {
+		return this.units.order.next[this.units.numbered[number]].length;
+	}
+
 	// Everyone it has had, by number, as they are, and where they were sent on in the last turn.
 	all(): { "life": Life; "body": Body; "faces": number; "moves": Move[] }[] {
 		const { faces, life, moves, numbered } = this.units;

@@ -52,7 +52,7 @@ async function look(page: Page, places: number[][] = []): Promise<{ "blues": [nu
 const blues = async (page: Page) => (await look(page)).blues;
 
 async function drag(page: Page, from: number[], to = from, button: "left" | "right" = "left") {
-	const box = await page.locator("canvas").boundingBox();
+	const box = await page.locator("#game-container canvas").boundingBox();
 	const at = ([x, y]: number[]): [number, number] => [box.x + x, box.y + y];
 
 	await page.mouse.move(...at(from));
@@ -217,8 +217,11 @@ test("the right button sends units, with shift there next, and S stops them", as
 	await page.keyboard.up("Shift");
 
 	// there, and there, and back, at 3 pixels a tick (who's there first goes on first, so they're never all there)
+	await step(page, 10);
+	await expect(page.locator("#making")).toHaveText("Queued: 2 steps", SOON);
+
 	for (const [to, ticks] of [
-		[across, 54],
+		[across, 44],
 		[above, 32],
 		[start, 70]
 	] as const) {
@@ -249,9 +252,14 @@ test("the right button sends units, with shift there next, and S stops them", as
 	expect(await near(stopped)).toBeLessThan(5);
 });
 
-test("what's built and trained can be called off, by a key or a button", async ({ page }) => {
-	const choice = (says: RegExp | string) => page.locator("#choices").getByRole("button", { "name": says });
-	const site = [750, 346];
+test("what's built and trained is on the panel, by a key or a button, and so is calling it off", async ({ page }) => {
+	const choice = (says: RegExp | string) => page.locator("#panel").getByRole("button", { "name": says, "exact": true });
+	// (how far along each of what's being made is, by the percent)
+	const making = async () => page.locator("#making button").evaluateAll((buttons) => buttons.map((button) => [button.ariaLabel, Math.floor(100 * button.querySelector("progress").value)]));
+	const [peasant, site] = [
+		[576, 352],
+		[750, 346]
+	];
 
 	await page.goto(`./?room=${crypto.randomUUID()}`);
 	await expect(says(page)).toContainText("You're blue", SOON);
@@ -270,34 +278,59 @@ test("what's built and trained can be called off, by a key or a button", async (
 
 	const before = await lightThere();
 
+	// whoever's chosen says what there is to do: a peasant builds, and nobody does nothing
+	await expect(page.locator("#panel button")).toHaveCount(0);
+	// (the field is 704 pixels down, so this is let go over the panel)
+	await drag(page, [30, 30], [1240, 740]);
+	await expect(page.locator("#portrait")).toHaveText("footman ×6");
+	await drag(page, peasant);
+	await expect(page.locator("#portrait")).toHaveText("peasant");
+
 	// a barracks is put where the pointer is, and called off as it goes up
 	await page.keyboard.press("b");
-	await expect(choice("Don't build a barracks")).toBeVisible(SOON);
-	await drag(page, site);
 	await expect(choice("Build a barracks")).toBeVisible(SOON);
+	await page.keyboard.press("b");
+	await drag(page, site);
 	await step(page, 60);
-	await chooseWhatsThere(/Call off the barracks 2\d% \(Esc\)/u);
+	await chooseWhatsThere("Call off the barracks");
+	await expect.poll(making, SOON).toEqual([
+		["Call off the barracks", expect.closeTo(27, -1)]
+	]);
 	expect(await lightThere()).not.toEqual(before);
 	await page.keyboard.press("Escape");
-	await expect(choice("Build a barracks")).toBeVisible(SOON);
+	await expect(page.locator("#panel button")).toHaveCount(0);
 	await step(page, 10);
 	await expect.poll(lightThere, SOON).toEqual(before);
 
+	// back a step at a time, from where it'd go to the buildings to what a peasant does
+	await drag(page, peasant);
+	await choice("Build").click();
+	await choice("Build a barracks").click();
+	await page.keyboard.press("Escape");
+	await expect(choice("Build a barracks")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(choice("Move")).toBeVisible();
+
 	// another there is let go up, and trains the last of the two it's told to, as the first is called off
+	await choice("Build").click();
 	await choice("Build a barracks").click();
 	await drag(page, site);
 	await step(page, 210);
 	await chooseWhatsThere("Train an archer");
 	await choice("Train an archer").click();
 	await choice("Train a knight").click();
-	await expect(choice(/Call off/u)).toHaveCount(2);
 	await step(page, 30);
 	// (of the 70 it takes, so all of them are played)
-	await expect(choice("Call off the archer 42%")).toBeVisible(SOON);
+	await expect.poll(making, SOON).toEqual([
+		["Call off the archer", 42],
+		["Call off the knight", 0]
+	]);
 	await choice("Call off the archer").click();
-	await expect(choice(/Call off/u)).toHaveText(["Call off the knight 0% (Esc)"]);
+	await expect.poll(making, SOON).toEqual([
+		["Call off the knight", 0]
+	]);
 	await step(page, 100);
-	await expect(choice(/Call off/u)).toHaveCount(0);
+	await expect.poll(making, SOON).toEqual([]);
 
 	// (nothing's left to call off, and what's finished stays, with what it's making, as the page reloads)
 	await page.keyboard.press("Escape");
@@ -306,7 +339,8 @@ test("what's built and trained can be called off, by a key or a button", async (
 	await expect(says(page)).toContainText("You're blue", SOON);
 	await settled(page);
 	await drag(page, site);
-	await expect(choice(/Call off/u)).toHaveText([/^Call off the knight \d+% \(Esc\)$/u]);
+	await expect(choice("Call off the knight")).toBeVisible();
+	await expect(choice("Cancel")).toBeVisible();
 });
 
 test("ground nobody has seen is black, and what was seen is dim", async ({ page }) => {
@@ -336,6 +370,46 @@ test("ground nobody has seen is black, and what was seen is dim", async ({ page 
 	await expect.poll(async () => (await light())[2], SOON).toBeGreaterThan(seen * 0.8);
 	await expect.poll(async () => Math.abs((await light())[1] - seen / 2), SOON).toBeLessThan(5);
 	expect((await light())[0]).toBe(0);
+});
+
+test("the small map shows where units and the view are, and moves the view", async ({ page }) => {
+	const map = page.locator("#minimap");
+	// (the middle of what's drawn there in a colour)
+	const middleOf = async (colour: number[]) => map.evaluate(function(canvas: HTMLCanvasElement, [red, green, blue]) {
+		const { data, width } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+		const found = Array.from({ "length": data.length / 4 }, (_, at) => at).filter((at) => data[4 * at] === red && data[4 * at + 1] === green && data[4 * at + 2] === blue);
+
+		return [
+			found.reduce((sum, at) => sum + at % width, 0) / found.length,
+			found.reduce((sum, at) => sum + Math.floor(at / width), 0) / found.length
+		];
+	}, colour);
+	const view = async () => middleOf([255, 255, 255]);
+	const apart = ([x, y]: number[], [toX, toY]: number[]) => Math.hypot(x - toX, y - toY);
+
+	await page.goto(`./?room=${crypto.randomUUID()}`);
+	await expect(says(page)).toContainText("You're blue", SOON);
+	await settled(page);
+
+	const units = await middleOf([0, 204, 68]);
+
+	expect(apart(await view(), units)).toBeLessThan(4);
+
+	await map.click({
+		"position": { "x": 100, "y": 20 }
+	});
+	await expect.poll(async () => apart(await view(), [100, 20]), SOON).toBeLessThan(2);
+
+	// back to them, by where they are on it, and there they are on the field
+	await map.click({
+		"position": { "x": units[0], "y": units[1] }
+	});
+
+	const [x, y] = await blues(page);
+
+	// (a pixel of it is 256 of the field's)
+	expect(Math.abs(x - 640)).toBeLessThan(400);
+	expect(Math.abs(y - 352)).toBeLessThan(300);
 });
 
 test("a scene of 600 ticks, which take 30 seconds, plays in 4", async ({ page }) => {

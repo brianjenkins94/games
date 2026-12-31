@@ -3,10 +3,11 @@ import { keepMoving, marksOf, progressOf } from "../../util/match";
 import { Ground } from "../../util/match/ground";
 import { showFog } from "../../util/phaser/fog";
 import { load } from "../../util/phaser/Tilemap";
+import { followPointer, isAiming, pressKey, siteUnderPointer } from "./card";
 import { isDrawn, level } from "./levels";
 import { EDGES, loadLooks, paintLooks, showLooks, TOWARD } from "./looks";
 import { drawPathing, togglePathing } from "./pathing";
-import { darknessAt, dragged, followPointer, isBuilding, kinds, lookAtUnits, moveView, pressKey, roomOf, siteUnderPointer, stopUnits, thingsAtStart } from "./rules";
+import { darknessAt, dragged, isBuilding, kinds, LEFT, lookAtUnits, moveView, roomOf, thingsAtStart } from "./rules";
 
 const { tilemap } = level;
 
@@ -79,6 +80,8 @@ function drawBuildings(scene) {
 	}
 }
 
+const isFromField = (scene, pointer) => pointer.downElement === scene.game.canvas;
+
 function drawChosen(scene) {
 	const pen = pens.get(scene);
 	const pointer = scene.input.activePointer;
@@ -93,7 +96,7 @@ function drawChosen(scene) {
 		}
 	}
 
-	if (pointer.primaryDown && siteUnderPointer(scene) === undefined) {
+	if (pointer.primaryDown && isFromField(scene, pointer) && !isAiming(scene)) {
 		pen.lineStyle(THIN, CHOSEN).strokeRectShape(dragged(scene, pointer));
 	}
 }
@@ -128,8 +131,17 @@ export function create(scene) {
 	// (over whoever's made later)
 	pens.set(scene, scene.add.graphics().setDepth(1));
 	scene.input.mouse.disableContextMenu();
-	scene.input.on("pointerup", (pointer) => { followPointer(scene, pointer); });
-	scene.input.keyboard.on("keydown-S", () => { stopUnits(scene); });
+	// (a drag from the panel can be let go over the field, and one from the field over the panel)
+	scene.input.on("pointerup", function(pointer) {
+		if (isFromField(scene, pointer)) {
+			followPointer(scene, pointer);
+		}
+	});
+	scene.input.on("pointerupoutside", function(pointer) {
+		if (isFromField(scene, pointer) && pointer.button === LEFT && !isAiming(scene)) {
+			followPointer(scene, pointer);
+		}
+	});
 	// (by where it is, as it's another character on other keyboards)
 	scene.input.keyboard.on("keydown", ({ code, repeat }) => {
 		if (code === "Backquote" && !repeat) {
@@ -391,9 +403,16 @@ if (isEntry(import.meta)) {
 	const site = [near[0] - 16, near[1] - 88];
 	const farms = ({ scene }) => scene.query("blue").filter((thing) => thing.getData("kind") === "farm");
 	const both = [first, second];
+	const chooseAPeasant = () => {
+		const { x, y } = first.scene.query("blue").find((thing) => thing.getData("kind") === "peasant");
+
+		tap(first, [x, y]);
+	};
 
 	second.match.pause();
 	await until("the first to pause", () => first.match.paused);
+	chooseAPeasant();
+	pressKey(first.scene, "b");
 	pressKey(first.scene, "f");
 	tap(first, site);
 	second.match.step(20);
@@ -414,6 +433,8 @@ if (isEntry(import.meta)) {
 	];
 	const barracks = () => first.scene.query("blue").find((thing) => thing.getData("kind") === "barracks");
 
+	chooseAPeasant();
+	pressKey(first.scene, "b");
 	pressKey(first.scene, "b");
 	tap(first, camp);
 	await until("a barracks to be built", () => barracks() !== undefined && progressOf(barracks()).part === 1);

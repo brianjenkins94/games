@@ -1,8 +1,20 @@
 {
   "title": "The small map",
-  "why": "A square in the corner shows the whole map, where a player's units are and where the view is, and a click on it moves the view there: on a map of 1024 by 1024 there's no other way to find one's way back. Pre-cut's painted every tile to a pixel once and shrank that (games/war2/src/render/Minimap.ts there), which is to be done by the piece here, as it's reached.",
+  "why": "A square in the panel's bottom left (F-13) shows the whole map as far as a side has seen it, its units and buildings in green, the other's that are in sight in red, and a white box where the view is. Pressing or dragging on it moves the view there: on a map of 1024 by 1024 there's no other way to find one's way back. It's pre-cut's (games/war2/src/render/Minimap.ts there), with each tile a pixel of its average colour. Pre-cut showed all the ground from the start. Here what nobody has seen is black and what's out of sight is dim, as on the field (F-15), so it gives nothing away and makes no piece nobody has reached (F-14). It's 128 pixels across, as Warcraft 2's is, where pre-cut's was 120, so a tile of a map of 128 is exactly a pixel. A bigger map has a pixel for more tiles, by the one in their middle: 4 by 4 of a map of 1024. It asks how dark 16 rows of its pixels are each frame, so it's all looked at again at least 3 times a second, and a map of any size takes no more.",
   "parent": "F-4",
+  "owns": [
+    "games/war2/minimap.ts"
+  ],
   "needs": [
-    "F-14"
-  ]
+    "F-13",
+    "F-14",
+    "F-15"
+  ],
+  "questions": [
+    {
+      "id": "orders",
+      "text": "Warcraft 2's also takes orders: the right button on it sends whoever's chosen there. Pre-cut's didn't."
+    }
+  ],
+  "untested": "war2's browser spec (F-5) is its test: it moves the view by it, away and back to the units. That spec is the whole game's, so it counts as F-4's."
 }

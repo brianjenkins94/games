@@ -2,10 +2,11 @@ import type { Match } from "../../util/match";
 import Phaser from "phaser";
 import { joinMatch } from "../../util/match";
 import { createScene } from "../../util/phaser/scene";
-import { showChoices } from "./choices";
 import { control, showControls } from "./controls";
 import * as game from "./game";
 import { isDrawn } from "./levels";
+import { showMinimap } from "./minimap";
+import { showPanel } from "./panel";
 
 const PUBLISHED = "https://brianjenkins94.github.io/games/war2/";
 
@@ -62,7 +63,9 @@ new Phaser.Game({
 
 			control(match);
 			setInterval(showStatus, 250, match);
-			scene.events.on("postupdate", () => { showChoices(scene); });
+			document.querySelector("#panel").addEventListener("contextmenu", (event) => { event.preventDefault(); });
+			scene.events.on("postupdate", () => { showPanel(scene); });
+			showMinimap(scene, game.teams);
 			document.querySelector("#invite").addEventListener("click", function() {
 				match.invite();
 				showStatus(match);

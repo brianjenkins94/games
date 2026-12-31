@@ -12,10 +12,6 @@
   ],
   "questions": [
     {
-      "id": "fog",
-      "text": "The edges of what's seen are soft (F-15), where pre-cut's were its tileset's own cut-out edges (games/war2/src/render/ChunkRenderer.ts there)."
-    },
-    {
       "id": "unreached",
       "text": "What's published has only the assets site's pictures and maps, so where it can't be reached the page stays at Joining and doesn't say why."
     }

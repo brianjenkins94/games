@@ -59,6 +59,9 @@ export const kinds = {
 	}
 } satisfies Record<string, Kind>;
 
+// What each puts up. (nobody has to go there and do it, until there's gold to pay for it with)
+export const BUILDS: Record<string, string[]> = { "peasant": ["farm", "barracks", "hall"] };
+
 // What each people calls its own, where that isn't its kind.
 const NAMES = {
 	"blue": { "hall": "town hall" },
@@ -72,8 +75,8 @@ const NAMES = {
 	}
 };
 
-const nameOf = (scene, kind: string): string => NAMES[myTeam(scene)]?.[kind] ?? kind;
-const keyOf = (scene, kind: string) => nameOf(scene, kind)[0].toUpperCase();
+export const nameOf = (scene, kind: string): string => NAMES[myTeam(scene)]?.[kind] ?? kind;
+export const keyOf = (scene, kind: string) => nameOf(scene, kind)[0].toUpperCase();
 
 // The ground nobody on a player's side sees now, and what they never have, from 0 up to 1.
 const DIM = 0x7F / 255;
@@ -81,7 +84,7 @@ const UNSEEN = 1;
 
 const TILE = 32;
 const TAP = 8;
-const [LEFT, RIGHT] = [0, 2];
+export const [LEFT, RIGHT] = [0, 2];
 // How near the edge the pointer moves the view from, and how fast it moves, in pixels a second.
 const EDGE = 24;
 const VIEW_SPEED = 1000;
@@ -140,7 +143,7 @@ export function roomOf(thing) {
 }
 
 // Units, all that are in the box, or one building where there are none.
-function chooseUnits(scene, pointer) {
+export function chooseUnits(scene, pointer) {
 	const box = dragged(scene, pointer);
 	const mine = scene.query(myTeam(scene));
 	const inBox = mine.filter((unit) => Phaser.Geom.Intersects.RectangleToRectangle(roomOf(unit), box));
@@ -154,11 +157,10 @@ function chooseUnits(scene, pointer) {
 	}
 }
 
-const chosenUnits = (scene) => scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
-const chosenBuilding = (scene) => chosenUnits(scene).find(isBuilding);
+export const chosenUnits = (scene) => scene.query(myTeam(scene)).filter((unit) => unit.getData("chosen"));
 
 // With shift, they go there once they've been everywhere they were already told to go.
-function sendUnits(scene, pointer) {
+export function sendUnits(scene, pointer) {
 	const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
 
 	if (pointer.event?.shiftKey) {
@@ -168,122 +170,11 @@ function sendUnits(scene, pointer) {
 	}
 }
 
-export function stopUnits(scene) {
-	stop(chosenUnits(scene));
-}
-
-// The kind of building the pointer has, to put somewhere.
-const placing = new WeakMap<object, string>();
-
-export function siteUnderPointer(scene) {
-	const kind = placing.get(scene);
-	const { x, y } = scene.input.activePointer;
-	const place = scene.cameras.main.getWorldPoint(x, y);
-	const site = kind === undefined
-		? undefined
-		: siteAt(scene, kind, place.x, place.y);
-
-	return site === undefined
-		? undefined
-		: { ...site, "kind": kind };
-}
-
-// (with shift there's another to put somewhere)
-function buildUnderPointer(scene, pointer) {
-	const { x, y } = scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
-
-	if (build(scene, placing.get(scene), x, y) && !pointer.event?.shiftKey) {
-		placing.delete(scene);
-	}
-}
-
-interface Choice { "key"?: string; "says": string; "part"?: number; "choose": () => void }
-
-const percent = (part: number) => Math.floor(100 * part);
-
-// What there is to do with what's chosen, each by a button or a key.
-export function choicesOf(scene): Choice[] {
-	const kind = placing.get(scene);
-
-	if (kind !== undefined) {
-		return [
-			{
-				"key": "Escape",
-				"says": `Don't build ${named(nameOf(scene, kind))}`,
-				"choose": () => { placing.delete(scene); }
-			}
-		];
-	}
-
-	const building = chosenBuilding(scene);
-
-	if (building === undefined) {
-		return Object.keys(kinds).filter((each) => kinds[each].size !== undefined).map((each) => ({
-			"key": keyOf(scene, each),
-			"says": `Build ${named(nameOf(scene, each))}`,
-			"choose": () => { placing.set(scene, each); }
-		}));
-	}
-
-	const { made, part, queue } = progressOf(building);
-
-	if (part < 1) {
-		return [
-			{
-				"key": "Escape",
-				"says": `Call off the ${nameOf(scene, building.getData("kind"))}`,
-				"part": percent(part),
-				"choose": () => { cancel(building); }
-			}
-		];
-	}
-
-	return [
-		...(kinds[building.getData("kind")].trains ?? []).map((each) => ({
-			"key": keyOf(scene, each),
-			"says": `Train ${named(nameOf(scene, each))}`,
-			"choose": () => { train(building, each); }
-		})),
-		// (the last is by the key)
-		...queue.map((each, index) => ({
-			"key": index === queue.length - 1
-				? "Escape"
-				: undefined,
-			"says": `Call off the ${nameOf(scene, each)}`,
-			"part": index === 0
-				? percent(made)
-				: undefined,
-			"choose": () => { cancel(building, index); }
-		}))
-	];
-}
-
-export function pressKey(scene, key: string) {
-	choicesOf(scene).find((choice) => choice.key?.toLowerCase() === key.toLowerCase())?.choose();
-}
-
-function isTapOnGround(scene, pointer) {
+export function isTapOnGround(scene, pointer) {
 	const box = dragged(scene, pointer);
 	const isOnUnit = scene.query(myTeam(scene)).some((unit) => roomOf(unit).contains(box.x, box.y));
 
 	return !isOnUnit && box.width <= TAP && box.height <= TAP;
-}
-
-// The left button chooses units, by a drag or on one, and the right one sends them. A finger is only ever the left one,
-// so where it taps the ground it sends them too.
-// What's being built goes where the left one is let go.
-export function followPointer(scene, pointer) {
-	if (placing.has(scene)) {
-		if (pointer.button === RIGHT) {
-			placing.delete(scene);
-		} else {
-			buildUnderPointer(scene, pointer);
-		}
-	} else if (pointer.button === RIGHT || (pointer.wasTouch && isTapOnGround(scene, pointer))) {
-		sendUnits(scene, pointer);
-	} else if (pointer.button === LEFT) {
-		chooseUnits(scene, pointer);
-	}
 }
 
 export function darknessAt(scene, column: number, row: number) {
